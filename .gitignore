@@ -1,0 +1,34 @@
+# Môi trường và thông tin bí mật
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Frontend
+node_modules/
+dist/
+*.tsbuildinfo
+npm-debug.log*
+
+# IDE / hệ điều hành
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Không lưu dữ liệu ngân hàng hoặc bản sao CSDL trong repository
+*.sql
+*.backup
+*.pbix
+*.dump
+*.log
