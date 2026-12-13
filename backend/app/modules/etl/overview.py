@@ -51,17 +51,24 @@ class EtlOverviewService:
                 read_only = connection.execute(
                     text("SELECT current_setting('transaction_read_only')")
                 ).scalar_one()
+                # Catalog counts include tables outside the ETL SELECT allow-list.
                 table_counts = connection.execute(
                     text("""
                         SELECT
-                          (SELECT COUNT(*) FROM information_schema.tables
-                           WHERE table_schema='oltp') AS oltp_table_count,
-                          (SELECT COUNT(*) FROM information_schema.tables
-                           WHERE table_schema='datamart'
-                             AND table_name LIKE 'dim_%') AS dimension_table_count,
-                          (SELECT COUNT(*) FROM information_schema.tables
-                           WHERE table_schema='datamart'
-                             AND table_name LIKE 'fact_%') AS fact_table_count
+                          (SELECT COUNT(*) FROM pg_catalog.pg_class c
+                           JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+                           WHERE n.nspname='oltp' AND c.relkind IN ('r','p'))
+                            AS oltp_table_count,
+                          (SELECT COUNT(*) FROM pg_catalog.pg_class c
+                           JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+                           WHERE n.nspname='datamart' AND c.relkind IN ('r','p')
+                             AND starts_with(c.relname, 'dim_'))
+                            AS dimension_table_count,
+                          (SELECT COUNT(*) FROM pg_catalog.pg_class c
+                           JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+                           WHERE n.nspname='datamart' AND c.relkind IN ('r','p')
+                             AND starts_with(c.relname, 'fact_'))
+                            AS fact_table_count
                     """)
                 ).mappings().one()
                 procedure_count = connection.execute(

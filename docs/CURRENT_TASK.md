@@ -68,3 +68,19 @@ cơ chế ETL hiện hành.
   `ETL_DB_USER=kltn_etl_executor` và mật khẩu do DBA cấp vào `backend/.env`.
 - Giao diện ETL đã tách lỗi tổng quan và lỗi lịch sử; khi API không tải được,
   hiển thị `—`/“Chưa tải được” thay vì giả định số 0 và đưa ra hướng dẫn.
+
+### Chuẩn bị thiết lập local — 14/12/2026
+
+- Đã đối chiếu metadata/procedure trên kltn_sim bằng transaction chỉ đọc:
+  24 OLTP, 7 Dimension, 3 Fact, 5 procedure SECURITY INVOKER, 6 sequence;
+  role ETL và hai bảng nhật ký vẫn chưa có. Không chạy DDL/DML/ETL.
+- Script SQL đã thêm transaction, kiểm tra database/object và role tồn tại;
+  chạy lại giữ mật khẩu/dữ liệu, bỏ thu hồi quyền PUBLIC để không ảnh hưởng
+  tài khoản khác. Chưa thực thi script nên chưa xác nhận runtime DDL/GRANT.
+- Overview đếm catalog thay vì information_schema để role ETL có SELECT
+  17 bảng nguồn vẫn hiển thị đúng tổng 24 bảng OLTP, không mở rộng quyền đọc.
+- Hướng dẫn pgAdmin, biến ETL_DB_* và nghiệm thu tại
+  [ETL_LOCAL_SETUP.md](./ETL_LOCAL_SETUP.md). Không sửa .env.
+- Kiểm tra: pytest mock 102 passed (1 cảnh báo Starlette/httpx), frontend
+  build exit 0 (cảnh báo chunk >500 kB). API overview/runs/validate và UI
+  với role mới chờ người dùng thiết lập; không POST /etl/runs khi chưa xác nhận.
