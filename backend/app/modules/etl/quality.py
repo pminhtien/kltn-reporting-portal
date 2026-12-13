@@ -274,6 +274,26 @@ class EtlQualityService:
                                   SELECT 1 FROM datamart.dim_loan_disbursement dd
                                   WHERE dd.disbursement_sk=f.disbursement_sk
                                 )
+                                OR NOT EXISTS (
+                                  SELECT 1 FROM datamart.dim_loan_contract dc
+                                  WHERE dc.contract_sk=f.contract_sk
+                                )
+                                OR NOT EXISTS (
+                                  SELECT 1 FROM datamart.dim_customer dc
+                                  WHERE dc.customer_sk=f.customer_sk
+                                )
+                                OR NOT EXISTS (
+                                  SELECT 1 FROM datamart.dim_branch db
+                                  WHERE db.branch_sk=f.branch_sk
+                                )
+                                OR NOT EXISTS (
+                                  SELECT 1 FROM datamart.dim_loan_product dp
+                                  WHERE dp.product_sk=f.product_sk
+                                )
+                                OR NOT EXISTS (
+                                  SELECT 1 FROM datamart.dim_debt_group dg
+                                  WHERE dg.debt_group_sk=f.debt_group_sk
+                                )
                               )) AS missing_count
                     UNION ALL
                     SELECT 'datamart.fact_contract_monthly',
@@ -287,6 +307,18 @@ class EtlQualityService:
                                 OR NOT EXISTS (
                                   SELECT 1 FROM datamart.dim_loan_contract dc
                                   WHERE dc.contract_sk=f.contract_sk
+                                )
+                                OR NOT EXISTS (
+                                  SELECT 1 FROM datamart.dim_customer dc
+                                  WHERE dc.customer_sk=f.customer_sk
+                                )
+                                OR NOT EXISTS (
+                                  SELECT 1 FROM datamart.dim_branch db
+                                  WHERE db.branch_sk=f.branch_sk
+                                )
+                                OR NOT EXISTS (
+                                  SELECT 1 FROM datamart.dim_loan_product dp
+                                  WHERE dp.product_sk=f.product_sk
                                 )
                               ))
                     UNION ALL
@@ -386,8 +418,8 @@ class EtlQualityService:
                            (SELECT COUNT(*) FROM (
                              SELECT period_end
                              FROM generate_series(
-                                date_trunc('month', :first::date),
-                                date_trunc('month', :last::date),
+                                date_trunc('month', CAST(:first AS date)),
+                                date_trunc('month', CAST(:last AS date)),
                                 INTERVAL '1 month'
                              ) AS period(period_end)
                              WHERE EXISTS (
@@ -411,8 +443,8 @@ class EtlQualityService:
                            (SELECT COUNT(*) FROM (
                              SELECT period_end
                              FROM generate_series(
-                                date_trunc('month', :first::date),
-                                date_trunc('month', :last::date),
+                                date_trunc('month', CAST(:first AS date)),
+                                date_trunc('month', CAST(:last AS date)),
                                 INTERVAL '1 month'
                              ) AS period(period_end)
                              WHERE EXISTS (
@@ -438,8 +470,8 @@ class EtlQualityService:
                            (SELECT COUNT(*) FROM (
                              SELECT period_end
                              FROM generate_series(
-                                date_trunc('month', :first::date),
-                                date_trunc('month', :last::date),
+                                date_trunc('month', CAST(:first AS date)),
+                                date_trunc('month', CAST(:last AS date)),
                                 INTERVAL '1 month'
                              ) AS period(period_end)
                              WHERE EXISTS (

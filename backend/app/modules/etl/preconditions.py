@@ -53,6 +53,8 @@ REQUIRED_TABLES = (
     "datamart.fact_contract_monthly",
     "datamart.fact_disbursement_monthly",
     "datamart.fact_qtdnd_monthly",
+    "etl.etl_run",
+    "etl.etl_run_validation",
 )
 
 REQUIRED_SCHEMA_PRIVILEGES = (
@@ -167,7 +169,7 @@ class EtlPreconditionService:
                 text("""
                     SELECT table_schema, table_name
                     FROM information_schema.tables
-                    WHERE table_schema IN ('oltp','datamart')
+                    WHERE table_schema IN ('oltp','datamart','etl')
                 """)
             ).all()
             existing_tables = {
@@ -190,12 +192,27 @@ class EtlPreconditionService:
                 name for name in PROCEDURE_SIGNATURES
                 if procedure_map.get(name) != PROCEDURE_SIGNATURES[name]
             )
-        if missing_tables or missing_procedures:
+            sequence_rows = connection.execute(
+                text("""
+                    SELECT sequence_schema, sequence_name
+                    FROM information_schema.sequences
+                    WHERE sequence_schema='datamart'
+                """)
+            ).all()
+            existing_sequences = {
+                f"{row[0]}.{row[1]}" for row in sequence_rows
+            }
+            missing_sequences = sorted(
+                set(REQUIRED_SEQUENCE_PRIVILEGES) - existing_sequences
+            )
+        if missing_tables or missing_procedures or missing_sequences:
             checks.append(EtlValidationCheck(
                 code="REQUIRED_OBJECTS",
                 status="FAILED",
                 message="Thiếu bảng hoặc procedure ETL cần thiết.",
-                target_object=", ".join(missing_tables + missing_procedures),
+                target_object=", ".join(
+                    missing_tables + missing_procedures + missing_sequences
+                ),
             ))
         else:
             checks.append(EtlValidationCheck(
@@ -371,8 +388,10 @@ class EtlPreconditionService:
         checks = [self.check_database()]
         checks.extend(self.check_objects())
         object_ok = all(check.status == "PASSED" for check in checks[1:])
-        checks.append(self.check_permissions())
         checks.append(self.check_history())
+        history_ok = checks[-1].status == "PASSED"
+        if object_ok and history_ok:
+            checks.append(self.check_permissions())
         if object_ok:
             checks.extend(self.check_input_data(first_month_end, last_month_end))
         checks.append(self.check_concurrency())

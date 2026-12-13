@@ -24,7 +24,11 @@ from app.modules.etl.preconditions import (
     normalize_request,
 )
 from app.modules.etl.quality import EtlQualityService
-from app.modules.etl.schemas import EtlRunDetail, EtlRunRequest
+from app.modules.etl.schemas import (
+    EtlRunDetail,
+    EtlRunRequest,
+    EtlValidationCheck,
+)
 from app.modules.etl.repository import EtlRunRepository
 from app.modules.etl import service as etl_service_module
 from app.modules.etl.service import EtlService, get_etl_service
@@ -764,6 +768,13 @@ def test_quality_foreign_key_check_detects_missing_reference() -> None:
 
     assert [check.status for check in checks] == ["FAILED", "PASSED", "PASSED"]
     assert checks[0].check_code == "FACT_FOREIGN_KEYS"
+    sql = str(connection.execute.call_args.args[0])
+    assert "dim_loan_disbursement" in sql
+    assert "dim_loan_contract" in sql
+    assert "dim_customer" in sql
+    assert "dim_branch" in sql
+    assert "dim_loan_product" in sql
+    assert "dim_debt_group" in sql
 
 
 def test_quality_period_count_accepts_no_fact_period() -> None:
@@ -796,3 +807,28 @@ def test_quality_period_count_accepts_no_fact_period() -> None:
     )
 
     assert all(check.status == "PASSED" for check in checks)
+
+
+def test_missing_objects_skip_permission_check() -> None:
+    settings = MagicMock()
+    service = EtlPreconditionService(FakeEngine(FakeConnection()), MagicMock())
+    service.check_database = MagicMock(return_value=MagicMock(status="PASSED"))
+    service.check_objects = MagicMock(return_value=[
+        EtlValidationCheck(
+            code="REQUIRED_OBJECTS",
+            status="FAILED",
+            message="Thiếu object.",
+        )
+    ])
+    service.check_history = MagicMock(return_value=MagicMock(status="PASSED"))
+    service.check_permissions = MagicMock()
+    service.check_concurrency = MagicMock(return_value=MagicMock(status="PASSED"))
+
+    checks, missing = service.validate(
+        date(2025, 1, 31),
+        date(2025, 1, 31),
+    )
+
+    assert "REQUIRED_OBJECTS" in [check.code for check in checks]
+    assert missing == ["REQUIRED_OBJECTS"]
+    service.check_permissions.assert_not_called()

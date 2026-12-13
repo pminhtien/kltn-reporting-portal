@@ -369,7 +369,7 @@ export default function EtlManagementPage() {
         <p><Text strong>Khoảng kỳ:</Text> {selectedRun.first_month_end} → {selectedRun.last_month_end}</p>
         <p><Text strong>Thông báo:</Text> {selectedRun.error_message ?? 'Không có lỗi'}</p>
         {selectedChecks.map((check, index) => <Alert
-          key={`${check.check_code}-${check.target_object}-${index}`}
+          key={`${check.check_code}-${check.target_object}-${check.period_end}-${index}`}
           type={check.status === 'PASSED'
             ? 'success'
             : check.status === 'WARNING' ? 'warning' : 'error'}

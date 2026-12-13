@@ -7,6 +7,8 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import get_settings
+from app.modules.data_mart.router import router as data_mart_router
+from app.modules.data_quality.router import router as data_quality_router
 from app.modules.etl.router import router as etl_router
 from app.modules.etl.errors import EtlError
 from app.modules.etl.service import get_etl_service
@@ -56,6 +58,8 @@ def create_app() -> FastAPI:
         allow_headers=["Accept", "Content-Type"],
     )
     app.include_router(etl_router)
+    app.include_router(data_mart_router)
+    app.include_router(data_quality_router)
     app.include_router(health_router)
     app.include_router(reporting_router)
     app.include_router(source_data_router)

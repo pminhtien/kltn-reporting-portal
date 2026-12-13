@@ -4,6 +4,8 @@ import MainLayout from './layouts/MainLayout';
 import OverviewPage from './pages/OverviewPage';
 import PlaceholderPage from './pages/PlaceholderPage';
 import EtlManagementPage from './pages/EtlManagementPage';
+import DataMartPage from './pages/DataMartPage';
+import DataQualityPage from './pages/DataQualityPage';
 
 export default function App() {
   return <Routes>
@@ -13,9 +15,9 @@ export default function App() {
       <Route element={<MainLayout />}>
         <Route path="/" element={<OverviewPage />} />
         <Route path="/source" element={<PlaceholderPage title="Dữ liệu nguồn" />} />
-        <Route path="/data-mart" element={<PlaceholderPage title="Data Mart" />} />
+        <Route path="/data-mart" element={<DataMartPage />} />
         <Route path="/etl" element={<EtlManagementPage />} />
-        <Route path="/quality" element={<PlaceholderPage title="Kiểm thử dữ liệu" />} />
+        <Route path="/quality" element={<DataQualityPage />} />
         <Route path="/logs" element={<PlaceholderPage title="Nhật ký hệ thống" />} />
         <Route path="/settings" element={<PlaceholderPage title="Cấu hình" />} />
         <Route path="*" element={<Navigate to="/" replace />} />
