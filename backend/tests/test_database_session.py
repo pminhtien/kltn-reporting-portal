@@ -115,7 +115,7 @@ def test_get_db_driver_unavailable_returns_503() -> None:
     # Chỉ định kiểu dữ liệu rõ ràng cho Pylance
     detail = cast(dict[str, Any], exc_info.value.detail)
 
-    assert detail["code"] == "DB_DRIVER_UNVALIABLE"
+    assert detail["code"] == "DB_DRIVER_UNAVAILABLE"
 
 
 def test_get_db_connection_error_during_setup_returns_503_without_leaking_secret() -> None:
@@ -144,7 +144,7 @@ def test_get_db_connection_error_during_setup_returns_503_without_leaking_secret
     # Chỉ định kiểu dữ liệu rõ ràng cho Pylance
     detail = cast(dict[str, Any], exc_info.value.detail)
 
-    assert detail["code"] == "DB_UNVALIABLE"
+    assert detail["code"] == "DB_UNAVAILABLE"
 
     assert "secret_user" not in str(exc_info.value.detail)
     assert "password" not in str(exc_info.value.detail).lower()
