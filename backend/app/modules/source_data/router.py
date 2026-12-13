@@ -40,6 +40,7 @@ from app.modules.source_data.schemas import (
     TransactionType,
     ValidationErrorEnvelope,
 )
+from app.modules.source_data.service import CustomerService
 
 
 router = APIRouter(
@@ -67,6 +68,7 @@ class SourceDataService(Protocol):
         customer_types: list[CustomerType] | None,
         customer_statuses: list[str] | None,
         affiliation_types: list[AffiliationType] | None,
+        search: str | None,
     ) -> PaginatedResponse[Customer]: ...
 
     def get_customer(self, db: Session, customer_id: int) -> Customer: ...
@@ -186,6 +188,10 @@ def get_source_data_service() -> SourceDataService:
             "message": "Dịch vụ dữ liệu nguồn chưa được triển khai.",
         },
     )
+
+
+def get_customer_service() -> CustomerService:
+    return CustomerService()
 
 
 P = ParamSpec("P")
@@ -372,12 +378,13 @@ PositiveInt = Annotated[int, Field(gt=0)]
 
 @router.get("/customers", response_model=PaginatedResponse[Customer])
 def list_customers(
-    service: Annotated[SourceDataService, Depends(get_source_data_service)],
+    service: Annotated[CustomerService, Depends(get_customer_service)],
     _db: Annotated[Session, Depends(get_db)],
     pagination: Annotated[PaginationParams, Depends(pagination_params)],
     customer_type: Annotated[list[Literal["INDIVIDUAL", "CORPORATE", "QTDND"]] | None, Query()] = None,
     customer_status: Annotated[list[str] | None, Query()] = None,
     affiliation_type: Annotated[list[Literal["MEMBER", "STAFF"]] | None, Query()] = None,
+    search: Annotated[str | None, Query(max_length=100)] = None,
 ) -> PaginatedResponse[Customer]:
     _ = _db
     return _call(
@@ -387,13 +394,14 @@ def list_customers(
         customer_type,
         customer_status,
         affiliation_type,
+        search,
     )
 
 
 @router.get("/customers/{customer_id}", response_model=Customer)
 def get_customer(
     customer_id: Annotated[int, Path(gt=0)],
-    service: Annotated[SourceDataService, Depends(get_source_data_service)],
+    service: Annotated[CustomerService, Depends(get_customer_service)],
     _db: Annotated[Session, Depends(get_db)],
 ) -> Customer:
     _ = _db

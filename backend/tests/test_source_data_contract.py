@@ -2,12 +2,14 @@
 
 from decimal import Decimal
 from datetime import date
+from typing import cast
 
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.exc import OperationalError, TimeoutError as SQLAlchemyTimeoutError
+from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.main import create_app
@@ -18,7 +20,10 @@ from app.modules.source_data.errors import (
     SourceDataQueryError,
     SourceDataTimeoutError,
 )
-from app.modules.source_data.router import get_source_data_service
+from app.modules.source_data.router import (
+    get_customer_service,
+    get_source_data_service,
+)
 from app.modules.source_data.schemas import (
     AffiliationType,
     AllocationType,
@@ -33,10 +38,12 @@ from app.modules.source_data.schemas import (
     MonitoringResult,
     MonitoringType,
     PaginatedResponse,
+    PaginationParams,
     RepaymentSchedule,
     RepaymentScheduleDetail,
     TransactionType,
 )
+from app.modules.source_data.service import CustomerService
 
 
 EXPECTED_SOURCE_DATA_PATHS = {
@@ -158,9 +165,9 @@ class FakeService:
         self.seen_db = None
 
     def list_customers(self, db, pagination, _customer_types,
-                       _customer_statuses, _affiliation_types):
+                       _customer_statuses, _affiliation_types, _search):
         self.seen_db = db
-        del _customer_types, _customer_statuses, _affiliation_types
+        del _customer_types, _customer_statuses, _affiliation_types, _search
         if self.error is not None:
             raise self.error
         return PaginatedResponse[Customer](
@@ -192,7 +199,7 @@ def client(app):
 
 
 def override_service(app, service):
-    app.dependency_overrides[get_source_data_service] = lambda: service
+    app.dependency_overrides[get_customer_service] = lambda: service
     app.dependency_overrides[get_db] = lambda: object()
 
 
@@ -206,8 +213,8 @@ def test_has_exactly_17_source_data_get_routes(app):
     assert all("get" in paths[path] for path in source_paths)
 
 
-def test_default_service_returns_501_before_database(client):
-    response = client.get("/api/v1/source-data/customers")
+def test_unimplemented_service_returns_501_before_database(client):
+    response = client.get("/api/v1/source-data/contracts")
     assert response.status_code == 501
     assert response.json() == {
         "detail": {
@@ -218,7 +225,7 @@ def test_default_service_returns_501_before_database(client):
 
 
 def test_get_db_503_is_preserved(app, client):
-    app.dependency_overrides[get_source_data_service] = lambda: FakeService()
+    app.dependency_overrides[get_customer_service] = lambda: FakeService()
 
     def unavailable_db():
         raise HTTPException(
@@ -235,7 +242,7 @@ def test_get_db_503_is_preserved(app, client):
 def test_db_session_is_forwarded_to_service(app, client):
     service = FakeService()
     db = object()
-    app.dependency_overrides[get_source_data_service] = lambda: service
+    app.dependency_overrides[get_customer_service] = lambda: service
     app.dependency_overrides[get_db] = lambda: db
     response = client.get("/api/v1/source-data/customers")
     assert response.status_code == 200
@@ -351,6 +358,7 @@ def test_filter_options_match_query_params_and_ddl_groups(app):
 )
 def test_invalid_input_has_source_data_422_envelope(app, client, url):
     override_service(app, FakeService())
+    app.dependency_overrides[get_source_data_service] = lambda: FakeService()
     response = client.get(url)
     assert response.status_code == 422
     detail = response.json()["detail"]
@@ -462,12 +470,110 @@ def test_health_contract_is_unchanged(client):
     assert response.json() == {"status": "alive"}
 
 
+def test_cors_allows_localhost_frontend(client):
+    origin = "http://localhost:5173"
+    response = client.get(
+        "/api/v1/health/live",
+        headers={"Origin": origin},
+    )
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == origin
+
+
+class FakeCustomerResult:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def mappings(self):
+        return self
+
+    def all(self):
+        return self.rows
+
+    def one_or_none(self):
+        return self.rows[0] if self.rows else None
+
+    def scalar_one(self):
+        return self.rows[0]
+
+
+class FakeCustomerSession:
+    def __init__(self, detail_rows=None):
+        self.calls = []
+        self.detail_rows = detail_rows
+
+    def execute(self, statement, params):
+        sql = str(statement)
+        self.calls.append((sql, params))
+        if "COUNT(*)" in sql:
+            return FakeCustomerResult([1])
+        if "WHERE customer_id = :customer_id" in sql:
+            rows = (
+                self.detail_rows
+                if self.detail_rows is not None
+                else [make_customer().model_dump(
+                    exclude={
+                        "total_approved_amount",
+                        "coopbank_outstanding_principal",
+                        "as_of_date",
+                    }
+                )]
+            )
+            return FakeCustomerResult(rows)
+        return FakeCustomerResult([make_customer().model_dump(
+            exclude={
+                "total_approved_amount",
+                "coopbank_outstanding_principal",
+                "as_of_date",
+            }
+        )])
+
+
+def test_customer_service_queries_parameterized_oltp_customer():
+    db = FakeCustomerSession()
+    service = CustomerService()
+    result = service.list_customers(
+        cast(Session, db),
+        PaginationParams(page=2, page_size=10),
+        ["INDIVIDUAL"],
+        ["ACTIVE"],
+        ["MEMBER"],
+        "  Nguyễn  ",
+    )
+
+    assert result.total == 1
+    assert result.page == 2
+    assert result.total_pages == 1
+    assert result.items[0].total_approved_amount is None
+    assert result.items[0].coopbank_outstanding_principal is None
+    assert result.items[0].as_of_date is None
+    count_sql, count_params = db.calls[0]
+    list_sql, list_params = db.calls[1]
+    assert "FROM oltp.customer" in count_sql
+    assert ":search" in count_sql
+    assert "customer_types" in count_sql
+    assert "customer_statuses" in count_sql
+    assert "affiliation_types" in count_sql
+    assert "Nguyễn" not in count_sql
+    assert count_params["search"] == "%  Nguyễn  %"
+    assert list_params["offset"] == 10
+    assert list_params["limit"] == 10
+    assert "ORDER BY customer_id" in list_sql
+
+
+def test_customer_service_detail_returns_not_found():
+    db = FakeCustomerSession(detail_rows=[])
+    service = CustomerService()
+    with pytest.raises(SourceDataNotFoundError):
+        service.get_customer(cast(Session, db), 999)
+
+
 def test_openapi_has_source_data_query_contract(app):
     schema = app.openapi()
     customers = schema["paths"]["/api/v1/source-data/customers"]["get"]
     parameters = {item["name"] for item in customers["parameters"]}
     assert {"page", "page_size", "customer_type", "customer_status",
-            "affiliation_type"} <= parameters
+            "affiliation_type", "search"} <= parameters
     responses = customers["responses"]
     assert (
         responses["422"]["content"]["application/json"]["schema"]["$ref"]
