@@ -23,6 +23,7 @@ from app.modules.etl.preconditions import (
     EtlPreconditionService,
     normalize_request,
 )
+from app.modules.etl.quality import EtlQualityService
 from app.modules.etl.schemas import EtlRunDetail, EtlRunRequest
 from app.modules.etl.repository import EtlRunRepository
 from app.modules.etl import service as etl_service_module
@@ -680,3 +681,118 @@ def test_execution_rejects_concurrency() -> None:
 
     repository.mark_failed.assert_called_once()
     quality.run.assert_not_called()
+
+
+def test_permissions_check_requires_schema_procedure_table_and_sequence() -> None:
+    engine = MagicMock()
+    connection = MagicMock()
+    engine.begin.return_value.__enter__.return_value = connection
+    result = MagicMock()
+    result.mappings.return_value.one.return_value = {
+        "schema_ok": True,
+        "procedure_ok": True,
+        "table_ok": True,
+        "sequence_ok": True,
+    }
+    connection.execute.return_value = result
+
+    check = EtlPreconditionService(
+        engine,
+        MagicMock(),
+    ).check_permissions()
+
+    assert check.status == "PASSED"
+    sql = str(connection.execute.call_args.args[0])
+    assert "has_schema_privilege" in sql
+    assert "has_function_privilege" in sql
+    assert "has_table_privilege" in sql
+    assert "has_sequence_privilege" in sql
+
+
+def test_input_data_is_checked_for_each_period() -> None:
+    engine = MagicMock()
+    connection = MagicMock()
+    engine.begin.return_value.__enter__.return_value = connection
+    connection.execute.return_value.scalar_one.side_effect = [0, 1]
+
+    checks = EtlPreconditionService(
+        engine,
+        MagicMock(),
+    ).check_input_data(
+        date(2025, 1, 31),
+        date(2025, 2, 28),
+    )
+
+    assert [check.status for check in checks] == ["PASSED", "FAILED"]
+    assert connection.execute.call_count == 2
+    assert connection.execute.call_args_list[0].args[1]["period_end"] == date(
+        2025,
+        1,
+        31,
+    )
+    assert connection.execute.call_args_list[1].args[1]["period_end"] == date(
+        2025,
+        2,
+        28,
+    )
+
+
+def test_quality_foreign_key_check_detects_missing_reference() -> None:
+    engine = MagicMock()
+    connection = MagicMock()
+    engine.begin.return_value.__enter__.return_value = connection
+    result = MagicMock()
+    result.mappings.return_value.all.return_value = [
+        {
+            "target_object": "datamart.fact_disbursement_monthly",
+            "missing_count": 1,
+        },
+        {
+            "target_object": "datamart.fact_contract_monthly",
+            "missing_count": 0,
+        },
+        {
+            "target_object": "datamart.fact_qtdnd_monthly",
+            "missing_count": 0,
+        },
+    ]
+    connection.execute.return_value = result
+
+    checks = EtlQualityService(engine, MagicMock())._foreign_key_checks(
+        date(2025, 1, 31)
+    )
+
+    assert [check.status for check in checks] == ["FAILED", "PASSED", "PASSED"]
+    assert checks[0].check_code == "FACT_FOREIGN_KEYS"
+
+
+def test_quality_period_count_accepts_no_fact_period() -> None:
+    engine = MagicMock()
+    connection = MagicMock()
+    engine.begin.return_value.__enter__.return_value = connection
+    result = MagicMock()
+    result.mappings.return_value.all.return_value = [
+        {
+            "target_object": "datamart.fact_disbursement_monthly",
+            "actual_count": 0,
+            "expected_count": 0,
+        },
+        {
+            "target_object": "datamart.fact_contract_monthly",
+            "actual_count": 0,
+            "expected_count": 0,
+        },
+        {
+            "target_object": "datamart.fact_qtdnd_monthly",
+            "actual_count": 0,
+            "expected_count": 0,
+        },
+    ]
+    connection.execute.return_value = result
+
+    checks = EtlQualityService(engine, MagicMock())._period_counts(
+        date(2025, 1, 31),
+        date(2025, 1, 31),
+    )
+
+    assert all(check.status == "PASSED" for check in checks)

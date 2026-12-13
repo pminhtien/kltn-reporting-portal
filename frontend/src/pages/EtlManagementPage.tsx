@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Button,
@@ -12,6 +12,7 @@ import {
   Select,
   Space,
   Statistic,
+  Steps,
   Table,
   Tag,
   Typography,
@@ -31,6 +32,7 @@ import type {
   EtlOverview,
   EtlRunDetail,
   EtlRunRequest,
+  EtlRunStatus,
   EtlRunSummary,
   EtlRunValidationItem,
   EtlRunType,
@@ -49,9 +51,30 @@ interface FormValues {
 function statusColor(status: string): string {
   if (status === 'SUCCESS' || status === 'PASSED') return 'green';
   if (status === 'FAILED') return 'red';
+  if (status === 'WARNING') return 'orange';
   if (status === 'RUNNING' || status === 'PENDING') return 'blue';
   return 'default';
 }
+
+const runStatusLabels: Record<EtlRunStatus, string> = {
+  PENDING: 'Đang chờ',
+  RUNNING: 'Đang chạy',
+  SUCCESS: 'Thành công',
+  FAILED: 'Thất bại',
+};
+
+const qualityStatusLabels: Record<string, string> = {
+  NOT_CHECKED: 'Chưa kiểm tra',
+  PASSED: 'Đạt',
+  WARNING: 'Cần lưu ý',
+  FAILED: 'Không đạt',
+};
+
+const runTypeLabels: Record<EtlRunType, string> = {
+  ALL_DATA: 'Nạp toàn bộ dữ liệu',
+  MONTH_RANGE: 'Nạp theo khoảng tháng',
+  SINGLE_MONTH: 'Nạp lại một tháng',
+};
 
 function requestFromForm(values: FormValues): EtlRunRequest {
   const payload: EtlRunRequest = { run_type: values.run_type };
@@ -74,20 +97,25 @@ export default function EtlManagementPage() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
+  const [statusFilter, setStatusFilter] = useState<EtlRunStatus | undefined>();
+  const runningRef = useRef(false);
 
-  const refreshRuns = useCallback(async (targetPage = 1) => {
-    const data = await readEtlRuns(targetPage, 20);
+  const refreshRuns = useCallback(async (
+    targetPage = 1,
+    filter: EtlRunStatus | undefined = statusFilter,
+  ) => {
+    const data = await readEtlRuns(targetPage, 20, filter);
     setRuns(data.items);
     setTotal(data.total);
     setPage(data.page);
-  }, []);
+  }, [statusFilter]);
 
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
       const [overviewData] = await Promise.all([
         readEtlOverview(),
-        refreshRuns(1),
+        refreshRuns(1, statusFilter),
       ]);
       setOverview(overviewData);
       form.setFieldsValue({
@@ -100,7 +128,7 @@ export default function EtlManagementPage() {
     } finally {
       setLoading(false);
     }
-  }, [form, refreshRuns]);
+  }, [form, refreshRuns, statusFilter]);
 
   useEffect(() => {
     void refresh();
@@ -122,16 +150,23 @@ export default function EtlManagementPage() {
   };
 
   const handleRun = async () => {
+    if (runningRef.current) return;
+    runningRef.current = true;
     try {
       const values = await form.validateFields();
       setRunning(true);
       setConfirmOpen(false);
       const result = await runEtl(requestFromForm(values));
       setSelectedRun(result);
-      await refreshRuns(1);
+      const quality = await readEtlValidation(result.run_id);
+      setSelectedChecks(quality.items);
       await refresh();
       if (result.status === 'SUCCESS') {
-        void message.success('ETL hoàn thành.');
+        void message.success(
+          quality.quality_status === 'PASSED'
+            ? 'ETL hoàn thành và dữ liệu đạt kiểm tra chất lượng.'
+            : 'ETL hoàn thành; xem kết quả chất lượng.',
+        );
       } else {
         void message.error(result.error_message ?? 'ETL thất bại.');
       }
@@ -139,6 +174,7 @@ export default function EtlManagementPage() {
       const text = error instanceof Error ? error.message : 'Không thể chạy ETL.';
       void message.error(text);
     } finally {
+      runningRef.current = false;
       setRunning(false);
     }
   };
@@ -160,10 +196,10 @@ export default function EtlManagementPage() {
   const columns: ColumnsType<EtlRunSummary> = [
     { title: 'Mã phiên', dataIndex: 'run_id', render: value => <Text code>{String(value).slice(0, 8)}</Text> },
     { title: 'Người thực hiện', dataIndex: 'actor_id' },
-    { title: 'Loại', dataIndex: 'run_type' },
+    { title: 'Loại', dataIndex: 'run_type', render: value => runTypeLabels[value as EtlRunType] },
     { title: 'Kỳ', render: (_, row) => `${row.first_month_end} → ${row.last_month_end}` },
-    { title: 'Trạng thái', dataIndex: 'status', render: value => <Tag color={statusColor(String(value))}>{String(value)}</Tag> },
-    { title: 'Chất lượng', dataIndex: 'quality_status', render: value => <Tag color={statusColor(String(value))}>{String(value)}</Tag> },
+    { title: 'Trạng thái', dataIndex: 'status', render: value => <Tag color={statusColor(String(value))}>{runStatusLabels[value as EtlRunStatus]}</Tag> },
+    { title: 'Chất lượng', dataIndex: 'quality_status', render: value => <Tag color={statusColor(String(value))}>{qualityStatusLabels[String(value)]}</Tag> },
     { title: 'Chi tiết', render: (_, row) => <Button size="small" onClick={() => void showDetail(row)}>Xem</Button> },
   ];
 
@@ -207,6 +243,17 @@ export default function EtlManagementPage() {
       </Descriptions>
     </Card>
 
+    <Card title="Luồng dữ liệu" bordered={false} className="section-gap">
+      <Steps
+        current={2}
+        items={[
+          { title: 'OLTP', description: 'Dữ liệu nguồn mô phỏng' },
+          { title: 'ETL', description: 'Stored Procedure load_all_months' },
+          { title: 'Data Mart', description: 'Dimension và Fact đã nạp' },
+        ]}
+      />
+    </Card>
+
     <Card title="Cấu hình thực thi" bordered={false} className="section-gap">
       <Form<FormValues>
         form={form}
@@ -238,13 +285,15 @@ export default function EtlManagementPage() {
         </Form.Item>}
         <Space>
           <Button onClick={() => void handleValidate()} loading={validating}>Kiểm tra điều kiện</Button>
-          <Button type="primary" disabled={!canRun} loading={running} onClick={() => setConfirmOpen(true)}>Chạy ETL</Button>
+          <Button type="primary" disabled={!canRun || running} loading={running} onClick={() => setConfirmOpen(true)}>Chạy ETL</Button>
         </Space>
       </Form>
       {validation && <div className="section-gap">
         {validation.checks.map(check => <Alert
           key={check.code}
-          type={check.status === 'PASSED' ? 'success' : 'error'}
+          type={check.status === 'PASSED'
+            ? 'success'
+            : check.status === 'WARNING' ? 'warning' : 'error'}
           showIcon
           message={check.message}
           description={check.target_object}
@@ -253,7 +302,28 @@ export default function EtlManagementPage() {
       </div>}
     </Card>
 
-    <Card title="Lịch sử thực thi" bordered={false} className="section-gap">
+    <Card
+      title="Lịch sử thực thi"
+      bordered={false}
+      className="section-gap"
+      extra={<Select
+        allowClear
+        style={{ width: 180 }}
+        placeholder="Lọc trạng thái"
+        value={statusFilter}
+        options={[
+          { value: 'PENDING', label: 'Đang chờ' },
+          { value: 'RUNNING', label: 'Đang chạy' },
+          { value: 'SUCCESS', label: 'Thành công' },
+          { value: 'FAILED', label: 'Thất bại' },
+        ]}
+        onChange={value => {
+          setStatusFilter(value);
+          setPage(1);
+          void refreshRuns(1, value);
+        }}
+      />}
+    >
       <Table<EtlRunSummary>
         columns={columns}
         dataSource={runs}
@@ -263,7 +333,7 @@ export default function EtlManagementPage() {
           current: page,
           pageSize: 20,
           total,
-          onChange: value => void refreshRuns(value),
+          onChange: value => void refreshRuns(value, statusFilter),
         }}
       />
     </Card>
@@ -283,24 +353,29 @@ export default function EtlManagementPage() {
     <Modal
       open={selectedRun !== null}
       title="Chi tiết phiên ETL"
-      onCancel={() => setSelectedRun(null)}
+      onCancel={() => {
+        setSelectedRun(null);
+        setSelectedChecks([]);
+      }}
       footer={null}
       width={760}
     >
       {selectedRun && <>
         <Space wrap>
-          <Tag color={statusColor(selectedRun.status)}>{selectedRun.status}</Tag>
-          <Tag color={statusColor(selectedRun.quality_status)}>{selectedRun.quality_status}</Tag>
+          <Tag color={statusColor(selectedRun.status)}>{runStatusLabels[selectedRun.status]}</Tag>
+          <Tag color={statusColor(selectedRun.quality_status)}>{qualityStatusLabels[selectedRun.quality_status]}</Tag>
         </Space>
         <p><Text strong>Người thực hiện:</Text> {selectedRun.actor_id}</p>
         <p><Text strong>Khoảng kỳ:</Text> {selectedRun.first_month_end} → {selectedRun.last_month_end}</p>
         <p><Text strong>Thông báo:</Text> {selectedRun.error_message ?? 'Không có lỗi'}</p>
-        {selectedChecks.map(check => <Alert
-          key={`${check.check_code}-${check.target_object}`}
-          type={check.status === 'PASSED' ? 'success' : 'error'}
+        {selectedChecks.map((check, index) => <Alert
+          key={`${check.check_code}-${check.target_object}-${index}`}
+          type={check.status === 'PASSED'
+            ? 'success'
+            : check.status === 'WARNING' ? 'warning' : 'error'}
           showIcon
           message={`${check.check_code}: ${check.message ?? ''}`}
-          description={check.target_object}
+          description={`${check.target_object} · Kỳ ${check.period_end} · Kỳ vọng ${check.expected_value ?? '—'} · Thực tế ${check.actual_value ?? '—'}`}
           style={{ marginBottom: 8 }}
         />)}
       </>}

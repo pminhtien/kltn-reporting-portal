@@ -4,6 +4,7 @@ import type {
   EtlRunDetail,
   EtlRunList,
   EtlRunRequest,
+  EtlRunStatus,
   EtlRunValidationResponse,
   EtlValidateResponse,
 } from '../types/etl';
@@ -70,8 +71,15 @@ export async function runEtl(payload: EtlRunRequest): Promise<EtlRunDetail> {
   return await post('/api/v1/etl/runs', payload) as EtlRunDetail;
 }
 
-export async function readEtlRuns(page: number, pageSize: number): Promise<EtlRunList> {
-  return await request(`/api/v1/etl/runs?page=${page}&page_size=${pageSize}`) as EtlRunList;
+export async function readEtlRuns(
+  page: number,
+  pageSize: number,
+  status?: EtlRunStatus,
+): Promise<EtlRunList> {
+  const statusQuery = status ? `&status=${status}` : '';
+  return await request(
+    `/api/v1/etl/runs?page=${page}&page_size=${pageSize}${statusQuery}`,
+  ) as EtlRunList;
 }
 
 export async function readEtlRun(runId: string): Promise<EtlRunDetail> {

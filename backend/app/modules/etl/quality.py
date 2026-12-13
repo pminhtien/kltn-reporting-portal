@@ -63,6 +63,7 @@ class EtlQualityService:
             for period_end in periods_between(first_month_end, last_month_end):
                 checks.extend(self._fact_counts(period_end))
                 checks.extend(self._duplicate_grains(period_end))
+                checks.extend(self._foreign_key_checks(period_end))
                 checks.extend(self._principal_reconciliation(period_end))
             checks.extend(self._period_counts(first_month_end, last_month_end))
         except SQLAlchemyError:
@@ -257,6 +258,68 @@ class EtlQualityService:
             for row in rows
         ]
 
+    def _foreign_key_checks(self, period_end: date) -> list[QualityCheck]:
+        with self._engine.begin() as connection:
+            rows = connection.execute(
+                text("""
+                    SELECT 'datamart.fact_disbursement_monthly' AS target_object,
+                           (SELECT COUNT(*) FROM datamart.fact_disbursement_monthly f
+                            WHERE f.date_sk=TO_CHAR(:period_end,'YYYYMMDD')::INTEGER
+                              AND (
+                                NOT EXISTS (
+                                  SELECT 1 FROM datamart.dim_date d
+                                  WHERE d.date_sk=f.date_sk
+                                )
+                                OR NOT EXISTS (
+                                  SELECT 1 FROM datamart.dim_loan_disbursement dd
+                                  WHERE dd.disbursement_sk=f.disbursement_sk
+                                )
+                              )) AS missing_count
+                    UNION ALL
+                    SELECT 'datamart.fact_contract_monthly',
+                           (SELECT COUNT(*) FROM datamart.fact_contract_monthly f
+                            WHERE f.date_sk=TO_CHAR(:period_end,'YYYYMMDD')::INTEGER
+                              AND (
+                                NOT EXISTS (
+                                  SELECT 1 FROM datamart.dim_date d
+                                  WHERE d.date_sk=f.date_sk
+                                )
+                                OR NOT EXISTS (
+                                  SELECT 1 FROM datamart.dim_loan_contract dc
+                                  WHERE dc.contract_sk=f.contract_sk
+                                )
+                              ))
+                    UNION ALL
+                    SELECT 'datamart.fact_qtdnd_monthly',
+                           (SELECT COUNT(*) FROM datamart.fact_qtdnd_monthly f
+                            WHERE f.date_sk=TO_CHAR(:period_end,'YYYYMMDD')::INTEGER
+                              AND (
+                                NOT EXISTS (
+                                  SELECT 1 FROM datamart.dim_date d
+                                  WHERE d.date_sk=f.date_sk
+                                )
+                                OR NOT EXISTS (
+                                  SELECT 1 FROM datamart.dim_customer dc
+                                  WHERE dc.customer_sk=f.customer_sk
+                                )
+                              ))
+                """),
+                {"period_end": period_end},
+            ).mappings().all()
+        return [
+            QualityCheck(
+                check_code="FACT_FOREIGN_KEYS",
+                period_end=period_end,
+                target_object=row["target_object"],
+                status="PASSED" if row["missing_count"] == 0 else "FAILED",
+                expected_value="0",
+                actual_value=str(row["missing_count"]),
+                message="Khóa ngoại Fact hợp lệ." if row["missing_count"] == 0
+                else "Có khóa ngoại Fact bị thiếu.",
+            )
+            for row in rows
+        ]
+
     def _principal_reconciliation(self, period_end: date) -> list[QualityCheck]:
         with self._engine.begin() as connection:
             mismatch_count = connection.execute(
@@ -312,7 +375,6 @@ class EtlQualityService:
         first_month_end: date,
         last_month_end: date,
     ) -> list[QualityCheck]:
-        expected = len(periods_between(first_month_end, last_month_end))
         with self._engine.begin() as connection:
             rows = connection.execute(
                 text("""
@@ -320,19 +382,78 @@ class EtlQualityService:
                            (SELECT COUNT(DISTINCT date_sk)
                             FROM datamart.fact_disbursement_monthly
                             WHERE date_sk BETWEEN TO_CHAR(:first,'YYYYMMDD')::INTEGER
-                              AND TO_CHAR(:last,'YYYYMMDD')::INTEGER) AS actual_count
+                              AND TO_CHAR(:last,'YYYYMMDD')::INTEGER) AS actual_count,
+                           (SELECT COUNT(*) FROM (
+                             SELECT period_end
+                             FROM generate_series(
+                                date_trunc('month', :first::date),
+                                date_trunc('month', :last::date),
+                                INTERVAL '1 month'
+                             ) AS period(period_end)
+                             WHERE EXISTS (
+                               SELECT 1 FROM oltp.loan_disbursement d
+                               JOIN oltp.loan_contract c
+                                 ON c.loan_contract_id=d.loan_contract_id
+                               WHERE d.disbursement_status='POSTED'
+                                 AND c.contract_status='ACTIVE'
+                                 AND d.disbursement_date<=(
+                                   (period_end + INTERVAL '1 month'
+                                    - INTERVAL '1 day')::date
+                                 )
+                             )
+                           ) q) AS expected_count
                     UNION ALL
                     SELECT 'datamart.fact_contract_monthly',
                            (SELECT COUNT(DISTINCT date_sk)
                             FROM datamart.fact_contract_monthly
                             WHERE date_sk BETWEEN TO_CHAR(:first,'YYYYMMDD')::INTEGER
-                              AND TO_CHAR(:last,'YYYYMMDD')::INTEGER)
+                              AND TO_CHAR(:last,'YYYYMMDD')::INTEGER),
+                           (SELECT COUNT(*) FROM (
+                             SELECT period_end
+                             FROM generate_series(
+                                date_trunc('month', :first::date),
+                                date_trunc('month', :last::date),
+                                INTERVAL '1 month'
+                             ) AS period(period_end)
+                             WHERE EXISTS (
+                               SELECT 1 FROM oltp.loan_contract c
+                               WHERE c.contract_status='ACTIVE'
+                                 AND EXISTS (
+                                   SELECT 1 FROM oltp.loan_disbursement d
+                                   WHERE d.loan_contract_id=c.loan_contract_id
+                                     AND d.disbursement_status='POSTED'
+                                     AND d.disbursement_date<=(
+                                       (period_end + INTERVAL '1 month'
+                                        - INTERVAL '1 day')::date
+                                     )
+                                 )
+                             )
+                           ) q)
                     UNION ALL
                     SELECT 'datamart.fact_qtdnd_monthly',
                            (SELECT COUNT(DISTINCT date_sk)
                             FROM datamart.fact_qtdnd_monthly
                             WHERE date_sk BETWEEN TO_CHAR(:first,'YYYYMMDD')::INTEGER
-                              AND TO_CHAR(:last,'YYYYMMDD')::INTEGER)
+                              AND TO_CHAR(:last,'YYYYMMDD')::INTEGER),
+                           (SELECT COUNT(*) FROM (
+                             SELECT period_end
+                             FROM generate_series(
+                                date_trunc('month', :first::date),
+                                date_trunc('month', :last::date),
+                                INTERVAL '1 month'
+                             ) AS period(period_end)
+                             WHERE EXISTS (
+                               SELECT 1 FROM oltp.qtdnd_customer q
+                               WHERE EXISTS (
+                                 SELECT 1 FROM oltp.qtdnd_operation_snapshot s
+                                 WHERE s.qtdnd_customer_id=q.customer_id
+                                   AND s.as_of_date<=(
+                                     (period_end + INTERVAL '1 month'
+                                      - INTERVAL '1 day')::date
+                                   )
+                               )
+                             )
+                           ) q)
                 """),
                 {"first": first_month_end, "last": last_month_end},
             ).mappings().all()
@@ -341,10 +462,11 @@ class EtlQualityService:
                 check_code="FACT_PERIOD_COUNTS",
                 period_end=last_month_end,
                 target_object=row["target_object"],
-                status="PASSED" if row["actual_count"] == expected else "FAILED",
-                expected_value=str(expected),
+                status="PASSED" if row["actual_count"] == row["expected_count"] else "FAILED",
+                expected_value=str(row["expected_count"]),
                 actual_value=str(row["actual_count"]),
-                message="Số kỳ Fact khớp." if row["actual_count"] == expected
+                message="Số kỳ Fact khớp."
+                if row["actual_count"] == row["expected_count"]
                 else "Số kỳ Fact không khớp.",
             )
             for row in rows
