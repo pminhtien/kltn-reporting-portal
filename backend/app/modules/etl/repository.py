@@ -3,7 +3,9 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
+
+from app.modules.etl.errors import EtlWrongDatabase
 
 from app.modules.etl.schemas import (
     CheckStatus,
@@ -17,6 +19,18 @@ from app.modules.etl.schemas import (
 class EtlRunRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
+
+    def _check_database(self, connection: Connection) -> None:
+        database_name = connection.execute(
+            text("SELECT current_database()")
+        ).scalar_one()
+        if database_name != "kltn_sim":
+            raise EtlWrongDatabase()
+
+    def _write(self, statement: object, params: dict[str, object]) -> None:
+        with self._engine.begin() as connection:
+            self._check_database(connection)
+            connection.execute(statement, params)
 
     def history_tables_exist(self) -> bool:
         with self._engine.begin() as connection:
@@ -36,9 +50,8 @@ class EtlRunRepository:
         first_month_end: date,
         last_month_end: date,
     ) -> None:
-        with self._engine.begin() as connection:
-            connection.execute(
-                text("""
+        self._write(
+            text("""
                     INSERT INTO etl.etl_run (
                         run_id, actor_id, run_type, status,
                         first_month_end, last_month_end, procedure_name,
@@ -49,43 +62,60 @@ class EtlRunRepository:
                         'etl.load_all_months', 'NOT_CHECKED',
                         CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
                     )
-                """),
-                {
+            """),
+            {
                     "run_id": run_id,
                     "actor_id": actor_id,
                     "run_type": run_type,
                     "first_month_end": first_month_end,
                     "last_month_end": last_month_end,
-                },
-            )
+            },
+        )
 
     def mark_running(self, run_id: UUID) -> datetime:
         started_at = datetime.now(timezone.utc)
-        with self._engine.begin() as connection:
-            connection.execute(
-                text("""
+        self._write(
+            text("""
                     UPDATE etl.etl_run
                     SET status='RUNNING', current_step='etl.load_all_months',
                         started_at=:started_at, updated_at=CURRENT_TIMESTAMP
                     WHERE run_id=:run_id
-                """),
-                {"run_id": run_id, "started_at": started_at},
-            )
+            """),
+            {"run_id": run_id, "started_at": started_at},
+        )
         return started_at
 
     def mark_success(self, run_id: UUID, duration_ms: int) -> None:
-        with self._engine.begin() as connection:
-            connection.execute(
-                text("""
+        self._write(
+            text("""
                     UPDATE etl.etl_run
                     SET status='SUCCESS', current_step=NULL,
                         finished_at=CURRENT_TIMESTAMP,
                         duration_ms=:duration_ms,
                         updated_at=CURRENT_TIMESTAMP
                     WHERE run_id=:run_id
-                """),
-                {"run_id": run_id, "duration_ms": duration_ms},
-            )
+            """),
+            {"run_id": run_id, "duration_ms": duration_ms},
+        )
+
+    def mark_success_on_connection(
+        self,
+        connection: Connection,
+        run_id: UUID,
+        duration_ms: int,
+    ) -> None:
+        self._check_database(connection)
+        connection.execute(
+            text("""
+                UPDATE etl.etl_run
+                SET status='SUCCESS', current_step=NULL,
+                    finished_at=CURRENT_TIMESTAMP,
+                    duration_ms=:duration_ms,
+                    updated_at=CURRENT_TIMESTAMP
+                WHERE run_id=:run_id
+            """),
+            {"run_id": run_id, "duration_ms": duration_ms},
+        )
 
     def mark_failed(
         self,
@@ -94,9 +124,8 @@ class EtlRunRepository:
         error_message: str,
         duration_ms: int,
     ) -> None:
-        with self._engine.begin() as connection:
-            connection.execute(
-                text("""
+        self._write(
+            text("""
                     UPDATE etl.etl_run
                     SET status='FAILED', current_step=NULL,
                         finished_at=CURRENT_TIMESTAMP,
@@ -105,26 +134,25 @@ class EtlRunRepository:
                         error_message=:error_message,
                         updated_at=CURRENT_TIMESTAMP
                     WHERE run_id=:run_id
-                """),
-                {
+            """),
+            {
                     "run_id": run_id,
                     "duration_ms": duration_ms,
                     "error_code": error_code,
                     "error_message": error_message,
-                },
-            )
+            },
+        )
 
     def update_quality(self, run_id: UUID, quality_status: QualityStatus) -> None:
-        with self._engine.begin() as connection:
-            connection.execute(
-                text("""
+        self._write(
+            text("""
                     UPDATE etl.etl_run
                     SET quality_status=:quality_status,
                         updated_at=CURRENT_TIMESTAMP
                     WHERE run_id=:run_id
-                """),
-                {"run_id": run_id, "quality_status": quality_status},
-            )
+            """),
+            {"run_id": run_id, "quality_status": quality_status},
+        )
 
     def insert_validation(
         self,
@@ -138,9 +166,8 @@ class EtlRunRepository:
         actual_value: str | None,
         message: str,
     ) -> None:
-        with self._engine.begin() as connection:
-            connection.execute(
-                text("""
+        self._write(
+            text("""
                     INSERT INTO etl.etl_run_validation (
                         run_id, check_code, period_end, target_object,
                         severity, status, expected_value, actual_value,
@@ -159,8 +186,8 @@ class EtlRunRepository:
                         actual_value=EXCLUDED.actual_value,
                         message=EXCLUDED.message,
                         checked_at=CURRENT_TIMESTAMP
-                """),
-                {
+            """),
+            {
                     "run_id": run_id,
                     "check_code": check_code,
                     "period_end": period_end,
@@ -170,11 +197,22 @@ class EtlRunRepository:
                     "expected_value": expected_value,
                     "actual_value": actual_value,
                     "message": message,
-                },
-            )
+            },
+        )
 
     def reconcile_interrupted(self, timeout_minutes: int) -> int:
         with self._engine.begin() as connection:
+            self._check_database(connection)
+            lock_acquired = connection.execute(
+                text("SELECT pg_try_advisory_lock(:lock_key)"),
+                {"lock_key": 726_001},
+            ).scalar_one()
+            if not lock_acquired:
+                return 0
+            connection.execute(
+                text("SELECT pg_advisory_unlock(:lock_key)"),
+                {"lock_key": 726_001},
+            )
             result = connection.execute(
                 text("""
                     UPDATE etl.etl_run

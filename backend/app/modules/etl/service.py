@@ -13,11 +13,13 @@ from app.core.database import (
     get_etl_engine,
 )
 from app.modules.etl.errors import (
+    EtlConnectionError,
     EtlDatabaseConfigurationError,
     EtlExecutionFailed,
     EtlHistoryMissing,
     EtlObjectsMissing,
     EtlPreconditionFailed,
+    EtlRunNotFound,
 )
 from app.modules.etl.execution import EtlExecutionService
 from app.modules.etl.preconditions import (
@@ -66,7 +68,7 @@ class EtlService:
         try:
             checks, missing = self._preconditions.validate(first, last)
         except SQLAlchemyError as exc:
-            raise EtlPreconditionFailed() from exc
+            raise EtlConnectionError() from exc
         return EtlValidateResponse(
             valid=not missing,
             checks=checks,
@@ -85,7 +87,7 @@ class EtlService:
         try:
             _, missing = self._preconditions.validate(first, last)
         except SQLAlchemyError as exc:
-            raise EtlPreconditionFailed() from exc
+            raise EtlConnectionError() from exc
         if missing:
             raise EtlPreconditionFailed()
         try:
@@ -96,10 +98,13 @@ class EtlService:
                 last,
             )
         except SQLAlchemyError as exc:
-            raise EtlExecutionFailed() from exc
-        run = self._repository.get_run(run_id)
+            raise EtlConnectionError() from exc
+        try:
+            run = self._repository.get_run(run_id)
+        except SQLAlchemyError as exc:
+            raise EtlConnectionError() from exc
         if run is None:
-            raise EtlExecutionFailed()
+            raise EtlRunNotFound()
         return EtlRunDetail.model_validate(run)
 
     def overview(self) -> EtlOverview:
@@ -110,18 +115,6 @@ class EtlService:
             self._repository,
             self._settings,
         )
-        try:
-            history_exists = self._repository.history_tables_exist()
-        except SQLAlchemyError:
-            logger.warning("etl_history_check_failed")
-            history_exists = False
-        if history_exists:
-            try:
-                self._repository.reconcile_interrupted(
-                    self._settings.etl_run_timeout_minutes
-                )
-            except SQLAlchemyError:
-                logger.warning("etl_reconciliation_failed")
         return overview_service.get()
 
     def procedures(self) -> EtlProcedureList:
@@ -149,12 +142,6 @@ class EtlService:
         if not history_exists:
             raise EtlHistoryMissing()
         try:
-            self._repository.reconcile_interrupted(
-                self._settings.etl_run_timeout_minutes
-            )
-        except SQLAlchemyError:
-            logger.warning("etl_reconciliation_failed")
-        try:
             items, total = self._repository.list_runs(
                 page,
                 page_size,
@@ -181,7 +168,7 @@ class EtlService:
         except SQLAlchemyError as exc:
             raise EtlHistoryMissing() from exc
         if run is None:
-            raise EtlExecutionFailed()
+            raise EtlRunNotFound()
         return EtlRunDetail.model_validate(run)
 
     def validation(self, run_id: UUID) -> EtlRunValidationResponse:
@@ -196,7 +183,7 @@ class EtlService:
         except SQLAlchemyError as exc:
             raise EtlHistoryMissing() from exc
         if run is None:
-            raise EtlExecutionFailed()
+            raise EtlRunNotFound()
         try:
             items = self._repository.validations(run_id)
         except SQLAlchemyError as exc:
@@ -206,6 +193,21 @@ class EtlService:
             quality_status=run["quality_status"],
             items=items,
         )
+
+    def reconcile_interrupted(self) -> None:
+        try:
+            history_exists = self._repository.history_tables_exist()
+        except SQLAlchemyError:
+            logger.warning("etl_history_check_failed")
+            return
+        if not history_exists:
+            return
+        try:
+            self._repository.reconcile_interrupted(
+                self._settings.etl_run_timeout_minutes
+            )
+        except SQLAlchemyError:
+            logger.warning("etl_reconciliation_failed")
 
 
 def get_etl_service() -> EtlService:

@@ -22,6 +22,14 @@ class EtlDatabaseConfigurationError(EtlError):
         )
 
 
+class EtlConnectionError(EtlError):
+    def __init__(self) -> None:
+        super().__init__(
+            "ETL_CONNECTION_ERROR",
+            "Không thể kết nối tới cơ sở dữ liệu ETL.",
+        )
+
+
 class EtlWrongDatabase(EtlError):
     def __init__(self) -> None:
         super().__init__(
@@ -70,4 +78,13 @@ class EtlExecutionFailed(EtlError):
         super().__init__(
             "ETL_EXECUTION_FAILED",
             "ETL thất bại; dữ liệu đã được rollback.",
+        )
+
+
+class EtlRunNotFound(EtlError):
+    def __init__(self) -> None:
+        super().__init__(
+            "ETL_RUN_NOT_FOUND",
+            "Không tìm thấy phiên ETL.",
+            status.HTTP_404_NOT_FOUND,
         )

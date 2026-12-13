@@ -1,71 +1,36 @@
-# Nhiệm vụ hiện hành: DEMO-002 — Hoàn thiện báo cáo quản trị dạng bảng
+# Nhiệm vụ hiện hành: ETL-FIX-01 — Hoàn thiện cơ chế thực thi ETL của User 4
 
-Ngày cập nhật 13/12/2026. Giữ nguyên luồng DEMO-001 và dashboard hiện tại.
+Ngày cập nhật: 13/12/2026.
 
 ## Mục tiêu
 
-Bổ sung tab Báo cáo dạng bảng bên cạnh Dashboard cho cả ba User. Module dùng chung,
-triển khai hoàn chỉnh BC01–BC05 từ Data Mart.
+Hoàn thiện cơ chế thực thi ETL demo cho USER_4, kế thừa module ETL hiện hành.
 
-## Phạm vi đã triển khai
+## Phạm vi
 
-1. Trang `/reports` có Dashboard và Báo cáo dạng bảng dùng chung cho cả ba User.
-2. Dashboard được giữ mounted khi chuyển menu để bảo toàn iframe/dashboard.
-3. BC01–BC05 có:
-   - Dropdown lựa chọn BC01–BC05.
-   - Bộ lọc kỳ báo cáo, chi nhánh, loại khách hàng, sản phẩm, tìm kiếm.
-   - Tra cứu, làm mới, xuất Excel.
-   - Ant Design Table cố định header, cuộn ngang, phân trang 20/50/100.
-   - Dòng tổng cộng trên toàn bộ dữ liệu thỏa mãn bộ lọc.
-4. Backend FastAPI module `reporting` riêng:
-   - `GET /api/v1/reporting/bc01–bc05/filter-options`.
-   - `GET /api/v1/reporting/bc01–bc05`.
-   - SELECT chỉ đọc, SQL tham số hóa, allow-list sort, phân trang.
-   - Không phụ thuộc module `source_data`.
-5. Xuất `.xlsx` tại trình duyệt, chứa tên báo cáo, kỳ, bộ lọc, tiêu đề cột,
-   dữ liệu toàn bộ theo bộ lọc và dòng tổng cộng.
+1. Advisory lock phải được giữ trong toàn bộ ETL và kiểm tra chất lượng.
+2. Transaction Data Mart và trạng thái SUCCESS phải commit nhất quán.
+3. Lỗi thực thi và lỗi kiểm tra chất lượng phải được phân biệt.
+4. Reconciliation chỉ được chạy khi startup hoặc thao tác rõ ràng; không DML trong API GET.
+5. Không đánh dấu FAILED nhầm phiên RUNNING đang được một process khác giữ lock.
+6. Kiểm tra `current_database()` trước mọi thao tác ghi, kể cả ghi nhật ký.
+7. Chuẩn hóa lỗi dependency, kết nối, đồng thời và run_id không tồn tại.
 
-## Nguồn dữ liệu BC01
+## Ràng buộc
 
-Data Mart `datamart.fact_disbursement_monthly` có grain
-`disbursement_sk` × tháng. Các trường dùng:
-
-- `ending_principal_balance`.
-- `monthly_disbursed_amount`.
-- `monthly_principal_collected`.
-
-BC01 xác định:
-
-- Dư nợ đầu kỳ = dư nợ cuối kỳ của tháng liền trước kỳ báo cáo.
-- Giải ngân trong kỳ = tổng `monthly_disbursed_amount` trong kỳ.
-- Thu gốc trong kỳ = tổng `monthly_principal_collected` trong kỳ.
-- Dư nợ cuối kỳ = dư nợ cuối kỳ của tháng kết thúc kỳ.
-- Biến động dư nợ = dư nợ cuối kỳ − dư nợ đầu kỳ.
-
-Đã kiểm tra công thức trên 1.597 dòng fact hiện có:
-
-`dư đầu kỳ + giải ngân − thu gốc = dư cuối kỳ`
-
-Không cộng snapshot dư nợ qua nhiều tháng. Chỉ lấy dữ liệu hợp đồng ACTIVE
-và giấy nhận nợ POSTED theo quy tắc nghiệp vụ hiện hành.
-
-## Phạm vi BC02–BC05
-
-- BC02: chất lượng tín dụng theo giấy nhận nợ, nhóm nợ, DPD và nợ xấu.
-- BC03: nghĩa vụ gốc/lãi đã lưu, chưa thu, ngày đáo hạn và cơ cấu.
-- BC04: tổng hợp contract fact và disbursement fact theo grain hợp lệ.
-- BC05: tách dư nợ Co-opBank và danh mục tự cho vay của QTDND.
-- Không thay đổi dashboard Power BI, logic đăng nhập, đăng xuất hoặc phân quyền.
-- Không thêm chức năng quản trị, schema, ETL hoặc ghi dữ liệu.
+- Giữ `get_db()` và read-only engine hiện hành.
+- Giữ thực thi đồng bộ và `etl.load_all_months(date,date)`.
+- Không thay đổi schema, KPI hoặc chức năng USER_1–3.
+- Không chạy ETL thật, DDL, DML hoặc sửa `.env`.
+- Không commit/push/merge.
 
 ## Kiểm thử
 
-- `backend/.venv/Scripts/python.exe -m pytest -q`: toàn bộ test backend.
-- `frontend/npm run build`: TypeScript + Vite production build.
-- Kiểm tra read-only localhost BC01 qua API:
-  - Kỳ 2026-10-01 → 2026-10-01.
-  - Tổng 180 giấy nhận nợ.
-  - Trang 20 dòng, 9 trang.
-  - Tổng dư nợ cuối kỳ 106.657.094.250 VND.
-
-Không chạy migration, seed, ETL, dump hoặc ghi PostgreSQL.
+- Mock transaction commit/rollback.
+- Mock advisory lock giữ xuyên quality.
+- Mock current_database trước ghi nhật ký.
+- Mock reconciliation không đánh dấu phiên đang chạy.
+- Mock GET không gọi reconciliation DML.
+- Mock run_id không tồn tại trả HTTP 404.
+- Chạy toàn bộ backend pytest.
+- Kiểm tra git diff.
