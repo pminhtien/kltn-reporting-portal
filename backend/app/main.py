@@ -3,6 +3,9 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import get_settings
 from app.modules.health.router import router as health_router
+from app.modules.reporting.router import router as reporting_router
+from app.modules.source_data.errors import register_source_data_exception_handlers
+from app.modules.source_data.router import router as source_data_router
 
 
 def create_app() -> FastAPI:
@@ -15,6 +18,9 @@ def create_app() -> FastAPI:
         allow_headers=["Accept"],
     )
     app.include_router(health_router)
+    app.include_router(reporting_router)
+    app.include_router(source_data_router)
+    register_source_data_exception_handlers(app)
     return app
 
 

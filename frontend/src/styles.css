@@ -29,6 +29,99 @@ body { margin: 0; min-width: 320px; background: #f2f5f8; }
 .metric-detail { font-size: 12px; }
 .section-gap { margin-top: 18px; }
 .check-footer { padding-top: 12px; font-size: 12px; }
+.source-page { max-width: 1500px; margin: 0 auto; }
+.source-filter-card { margin-bottom: 16px; }
+.source-filter-card .ant-form-item { margin-bottom: 8px; }
+.source-page .ant-table-tbody > tr { cursor: pointer; }
+.source-page .ant-table-tbody > tr:hover > td { background: #f0f7fc; }
+.login-page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 32px;
+  padding: clamp(28px, 7vw, 96px);
+  background: linear-gradient(135deg, #eaf3f9 0%, #f7fafc 55%, #ffffff 100%);
+}
+.login-brand {
+  width: 100%;
+  max-width: 720px;
+  text-align: center;
+}
+.login-brand-icon {
+  width: 64px; height: 64px; display: grid; place-items: center;
+  margin: 0 auto 24px; color: #fff; background: #245c88;
+  border-radius: 16px; font-size: 32px;
+}
+.login-brand h1.ant-typography {
+  margin: 0 0 12px;
+  color: #143b5b;
+  font-size: 30px;
+  font-weight: 700;
+}
+.login-brand .ant-typography { font-size: 18px; color: #55728b; }
+.login-card {
+  width: 420px;
+  max-width: 100%;
+  padding: 26px;
+  border-radius: 14px;
+  box-shadow: 0 18px 48px #18344e18;
+}
+.login-card h3.ant-typography {
+  margin-bottom: 24px;
+  text-align: center;
+}
+.report-app { min-height: 100vh; background: #f2f5f8; }
+.report-header {
+  min-height: 84px; display: flex; align-items: center; justify-content: space-between;
+  gap: 24px; padding: 14px clamp(18px, 3vw, 42px); background: #fff;
+  border-bottom: 1px solid #dbe5ed;
+}
+.report-header h4.ant-typography { margin: 0 0 2px; color: #143b5b; }
+.report-user { display: flex; flex-direction: column; text-align: right; line-height: 1.35; }
+.report-content { height: calc(100vh - 84px); padding: 18px clamp(18px, 3vw, 42px); }
+.report-tabs { margin-bottom: 12px; }
+.report-tab-panel { height: calc(100vh - 166px); }
+.report-tab-panel[hidden] { display: none; }
+.report-table-page { height: 100%; overflow: auto; }
+.report-filter-card { margin-bottom: 12px; }
+.report-table-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+.report-table-heading h4.ant-typography { margin: 0 0 2px; }
+.report-filter-form {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.5fr) repeat(4, minmax(170px, 1fr));
+  gap: 10px 12px;
+}
+.report-filter-form .ant-form-item { margin-bottom: 0; }
+.report-filter-form .ant-picker,
+.report-filter-form .ant-select { width: 100%; }
+.report-table-actions { margin-top: 12px; }
+.report-table-error { margin-bottom: 12px; }
+.report-table-card .ant-card-body { padding: 0; }
+.report-table-card .ant-table-summary > tr > td {
+  background: #eaf3f9;
+  font-weight: 700;
+}
+.powerbi-frame {
+  display: block; width: 100%; height: 100%; border: 0;
+  background: #fff; border-radius: 8px;
+}
+.external-report-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 18px; padding-top: 8px;
+}
+.external-report-grid .ant-card { min-height: 150px; }
+.local-dashboard { height: 100%; overflow: auto; }
+.local-dashboard .ant-tabs { min-height: calc(100% - 48px); }
+.local-dashboard .ant-card { min-height: 420px; }
+.report-chart { height: 360px; width: 100%; }
 @media (max-width: 700px) {
   .main-content { padding: 15px; }
   .app-header.ant-layout-header { padding: 0 10px; }
@@ -36,4 +129,15 @@ body { margin: 0; min-width: 320px; background: #f2f5f8; }
   .page-heading h2.ant-typography { font-size: 23px; }
   .brand { padding: 16px; }
   .ant-card .ant-card-head { flex-wrap: wrap; }
+  .login-page { gap: 28px; padding: 24px; }
+  .login-brand h1.ant-typography { font-size: 30px; }
+  .login-brand .ant-typography { font-size: 15px; }
+  .report-header { align-items: flex-start; padding: 14px 16px; }
+  .report-header h4.ant-typography { font-size: 16px; }
+  .report-user { text-align: left; }
+  .report-content { height: auto; min-height: calc(100vh - 84px); padding: 12px; }
+  .report-tab-panel { height: auto; min-height: calc(100vh - 170px); }
+  .report-filter-form { grid-template-columns: 1fr; }
+  .report-table-heading { align-items: flex-start; flex-direction: column; }
+  .powerbi-frame { height: calc(100vh - 108px); }
 }

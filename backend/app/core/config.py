@@ -21,7 +21,10 @@ class Settings(BaseSettings):
     db_name: str = "kltn_sim"
     db_user: str = ""
     db_password: SecretStr = SecretStr("")
-    cors_origins: list[str] = ["http://127.0.0.1:5173"]
+    cors_origins: list[str] = [
+        "http://127.0.0.1:5173",
+        "http://localhost:5173",
+    ]
 
 
 @lru_cache

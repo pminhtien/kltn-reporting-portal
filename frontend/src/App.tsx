@@ -1,15 +1,17 @@
 import { Route, Routes } from 'react-router-dom';
-import MainLayout from './layouts/MainLayout';
-import { navigation } from './layouts/navigation';
-import OverviewPage from './pages/OverviewPage';
-import PlaceholderPage from './pages/PlaceholderPage';
+import { AdminRoute, LoginRoute, ReportsRoute } from './auth/RouteGuard';
 
 export default function App() {
   return <Routes>
-    <Route element={<MainLayout />}>
-      <Route index element={<OverviewPage />} />
-      {navigation.slice(1).map(item => <Route key={item.path} path={item.path} element={<PlaceholderPage title={item.label} />} />)}
-      <Route path="*" element={<PlaceholderPage title="Không tìm thấy trang" />} />
-    </Route>
+    <Route path="/login" element={<LoginRoute />} />
+    <Route path="/reports" element={<ReportsRoute />} />
+    <Route path="/source" element={<AdminRoute />} />
+    <Route path="/data-mart" element={<AdminRoute />} />
+    <Route path="/etl" element={<AdminRoute />} />
+    <Route path="/quality" element={<AdminRoute />} />
+    <Route path="/logs" element={<AdminRoute />} />
+    <Route path="/settings" element={<AdminRoute />} />
+    <Route path="/" element={<AdminRoute />} />
+    <Route path="*" element={<AdminRoute />} />
   </Routes>;
 }
