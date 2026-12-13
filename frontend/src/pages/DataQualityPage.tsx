@@ -45,6 +45,7 @@ const statusColors: Record<DataQualityStatus, string> = {
 };
 
 export default function DataQualityPage() {
+  const [form] = Form.useForm<FilterValues>();
   const [overview, setOverview] = useState<DataQualityOverview | null>(null);
   const [items, setItems] = useState<DataQualityItem[]>([]);
   const [total, setTotal] = useState(0);
@@ -71,7 +72,7 @@ export default function DataQualityPage() {
       table_name: filters.table_name,
       rule: filters.rule,
       status: filters.status,
-    }).then(data => {
+    }, controller.signal).then(data => {
       setItems(data.items);
       setTotal(data.total);
     }).catch(cause => {
@@ -86,6 +87,15 @@ export default function DataQualityPage() {
   }, [page, pageSize, filters]);
 
   const columns = useMemo<ColumnsType<DataQualityItem>>(() => [
+    {
+      title: 'Phiên',
+      dataIndex: 'run_id',
+      width: 150,
+      render: value => <>
+        <Typography.Text code>{String(value).slice(0, 8)}</Typography.Text>
+        {overview?.latest_run_id === value && <Tag color="blue">Phiên mới nhất</Tag>}
+      </>,
+    },
     { title: 'Kỳ', dataIndex: 'period_end', width: 110 },
     { title: 'Bảng', dataIndex: 'target_object', ellipsis: true },
     { title: 'Quy tắc', dataIndex: 'check_code', width: 180 },
@@ -94,7 +104,8 @@ export default function DataQualityPage() {
     { title: 'Thực tế', dataIndex: 'actual_value', width: 100, render: value => value ?? '—' },
     { title: 'Sai lệch', dataIndex: 'deviation', width: 100, render: value => value ?? '—' },
     { title: 'Thông báo', dataIndex: 'message', ellipsis: true },
-  ], []);
+    { title: 'Kiểm tra lúc', dataIndex: 'checked_at', width: 170, render: value => String(value) },
+  ], [overview?.latest_run_id]);
 
   const pagination: TablePaginationConfig = {
     current: page,
@@ -127,6 +138,7 @@ export default function DataQualityPage() {
 
     <Card title="Tra cứu kết quả" bordered={false} className="section-gap">
       <Form<FilterValues>
+        form={form}
         layout="inline"
         onFinish={values => {
           setFilters(values);
@@ -162,6 +174,7 @@ export default function DataQualityPage() {
         </Form.Item>
         <Form.Item>
           <Button onClick={() => {
+            form.resetFields();
             setFilters({});
             setPage(1);
           }}>Đặt lại</Button>

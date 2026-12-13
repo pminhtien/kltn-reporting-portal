@@ -55,8 +55,8 @@ async function post(path: string, payload: EtlRunRequest): Promise<unknown> {
   });
 }
 
-export async function readEtlOverview(): Promise<EtlOverview> {
-  return await request('/api/v1/etl/overview') as EtlOverview;
+export async function readEtlOverview(signal?: AbortSignal): Promise<EtlOverview> {
+  return await request('/api/v1/etl/overview', { signal }) as EtlOverview;
 }
 
 export async function readEtlProcedures(): Promise<EtlProcedureList> {
@@ -75,17 +75,28 @@ export async function readEtlRuns(
   page: number,
   pageSize: number,
   status?: EtlRunStatus,
+  signal?: AbortSignal,
 ): Promise<EtlRunList> {
   const statusQuery = status ? `&status=${status}` : '';
   return await request(
     `/api/v1/etl/runs?page=${page}&page_size=${pageSize}${statusQuery}`,
+    { signal },
   ) as EtlRunList;
 }
 
-export async function readEtlRun(runId: string): Promise<EtlRunDetail> {
-  return await request(`/api/v1/etl/runs/${runId}`) as EtlRunDetail;
+export async function readEtlRun(
+  runId: string,
+  signal?: AbortSignal,
+): Promise<EtlRunDetail> {
+  return await request(`/api/v1/etl/runs/${runId}`, { signal }) as EtlRunDetail;
 }
 
-export async function readEtlValidation(runId: string): Promise<EtlRunValidationResponse> {
-  return await request(`/api/v1/etl/runs/${runId}/validation`) as EtlRunValidationResponse;
+export async function readEtlValidation(
+  runId: string,
+  signal?: AbortSignal,
+): Promise<EtlRunValidationResponse> {
+  return await request(
+    `/api/v1/etl/runs/${runId}/validation`,
+    { signal },
+  ) as EtlRunValidationResponse;
 }

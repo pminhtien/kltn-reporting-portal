@@ -134,3 +134,11 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
     etl.etl_run,
     etl.etl_run_validation
 TO kltn_etl_executor;
+
+-- Tài khoản chỉ đọc của ứng dụng (DB_USER) cần SELECT trên hai bảng nhật ký.
+-- DBA thay tên role thực tế trước khi chạy thủ công; không tự cấp quyền trong
+-- quá trình phát triển:
+-- GRANT SELECT ON TABLE
+--     etl.etl_run,
+--     etl.etl_run_validation
+-- TO <db_read_only_role>;

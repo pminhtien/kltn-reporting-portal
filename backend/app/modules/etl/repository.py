@@ -296,7 +296,7 @@ class EtlRunRepository:
                     SELECT run_id::text AS run_id, actor_id, run_type, status,
                            first_month_end, last_month_end, procedure_name,
                            current_step, started_at, finished_at, duration_ms,
-                           error_code, error_message, quality_status
+                           error_code, error_message, quality_status, created_at
                     FROM etl.etl_run
                     WHERE TRUE {status_clause}
                     ORDER BY created_at DESC
@@ -313,7 +313,7 @@ class EtlRunRepository:
                     SELECT run_id::text AS run_id, actor_id, run_type, status,
                            first_month_end, last_month_end, procedure_name,
                            current_step, started_at, finished_at, duration_ms,
-                           error_code, error_message, quality_status
+                           error_code, error_message, quality_status, created_at
                     FROM etl.etl_run
                     ORDER BY created_at DESC
                     LIMIT 1

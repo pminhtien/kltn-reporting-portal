@@ -1,4 +1,4 @@
-# Nhiệm vụ hiện hành: USER4-DM-QA — Data Mart và Kiểm thử dữ liệu
+# Nhiệm vụ hiện hành: USER4-MVP — Hoàn thiện chức năng User 4
 
 Ngày cập nhật: 14/12/2026.
 
@@ -19,11 +19,19 @@ cơ chế ETL hiện hành.
    - Tra cứu theo kỳ, bảng, quy tắc và trạng thái.
    - Trả kỳ vọng, thực tế, sai lệch và thông báo.
    - Không viết lại logic kiểm tra chất lượng; dùng lịch sử do `quality.py` tạo.
-3. Frontend:
-   - Thay placeholder `/data-mart` và `/quality`.
+3. Nhật ký hệ thống:
+   - Tận dụng `etl.etl_run` và `etl.etl_run_validation`.
+   - Hiển thị thời gian, người thực hiện, tác vụ, trạng thái, thời lượng và lỗi.
+   - Bộ lọc, phân trang và chi tiết phiên.
+   - Ghi rõ phạm vi chỉ gồm sự kiện ETL thực tế.
+4. Cấu hình:
+   - Hiển thị kết nối, database, phạm vi dữ liệu, thông tin ETL và chế độ báo cáo.
+   - Chỉ đọc, không hiển thị secret hoặc DSN.
+5. Frontend:
+   - Thay placeholder `/source`, `/data-mart`, `/quality`, `/logs`, `/settings`.
    - Giữ phong cách Ant Design hiện hành.
    - Việt hóa trạng thái và thông báo lỗi.
-4. ETL-FIX:
+6. ETL-FIX:
    - Dùng `CAST(:first AS date)` / `CAST(:last AS date)` trong quality.
    - Kiểm tra đầy đủ khóa ngoại của 3 Fact.
    - Kiểm tra object/sequence trước quyền PostgreSQL.
@@ -36,6 +44,7 @@ cơ chế ETL hiện hành.
 - Không sửa `.env`, commit, push hoặc merge.
 - SQL tham số hóa; allow-list bảng/cột; kết nối chỉ đọc.
 - Không giả lập dữ liệu hoặc tiến độ.
+- Không tự thực thi GRANT; chỉ cập nhật hướng dẫn SQL.
 
 ## Kiểm thử
 

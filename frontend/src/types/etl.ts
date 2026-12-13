@@ -37,10 +37,10 @@ export interface EtlRunSummary {
   error_code: string | null;
   error_message: string | null;
   quality_status: EtlQualityStatus;
+  created_at: string;
 }
 
 export interface EtlRunDetail extends EtlRunSummary {
-  created_at: string;
   updated_at: string;
 }
 

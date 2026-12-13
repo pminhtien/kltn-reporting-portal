@@ -81,10 +81,10 @@ class EtlRunSummary(ContractModel):
     error_code: str | None
     error_message: str | None
     quality_status: QualityStatus
+    created_at: datetime
 
 
 class EtlRunDetail(EtlRunSummary):
-    created_at: datetime
     updated_at: datetime
 
 

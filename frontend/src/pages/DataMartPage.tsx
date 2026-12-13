@@ -30,7 +30,21 @@ interface QueryValues {
   filter_value?: string;
 }
 
+const grainColumns: Record<DataMartTableName, string[]> = {
+  dim_date: ['date_sk'],
+  dim_customer: ['customer_sk'],
+  dim_branch: ['branch_sk'],
+  dim_loan_contract: ['contract_sk'],
+  dim_loan_disbursement: ['disbursement_sk'],
+  dim_loan_product: ['product_sk'],
+  dim_debt_group: ['debt_group_sk'],
+  fact_contract_monthly: ['date_sk', 'contract_sk'],
+  fact_disbursement_monthly: ['date_sk', 'disbursement_sk'],
+  fact_qtdnd_monthly: ['date_sk', 'customer_sk'],
+};
+
 export default function DataMartPage() {
+  const [form] = Form.useForm<QueryValues>();
   const [overview, setOverview] = useState<DataMartOverview | null>(null);
   const [tableName, setTableName] = useState<DataMartTableName>('dim_customer');
   const [rows, setRows] = useState<DataMartRows | null>(null);
@@ -57,7 +71,7 @@ export default function DataMartPage() {
       period: filters.period?.endOf('month').format('YYYY-MM-DD'),
       filter_column: filters.filter_column,
       filter_value: filters.filter_value,
-    }).then(setRows).catch(cause => {
+    }, controller.signal).then(setRows).catch(cause => {
       if (!controller.signal.aborted) {
         setRows(null);
         setError(cause instanceof Error ? cause.message : 'Không thể tải dữ liệu bảng.');
@@ -152,6 +166,7 @@ export default function DataMartPage() {
         }}
       />
       <Form<QueryValues>
+        form={form}
         layout="inline"
         onFinish={values => {
           setFilters({
@@ -181,9 +196,16 @@ export default function DataMartPage() {
           <Input allowClear placeholder="Giá trị chính xác" maxLength={100} />
         </Form.Item>
         <Form.Item><Button type="primary" htmlType="submit">Tra cứu</Button></Form.Item>
+        <Form.Item><Button onClick={() => {
+          form.resetFields();
+          setFilters({});
+          setPage(1);
+        }}>Đặt lại</Button></Form.Item>
       </Form>
       <Table<Record<string, string | number | boolean | null>>
-        rowKey={(_, index) => String(index)}
+        rowKey={record => grainColumns[tableName]
+          .map(column => String(record[column] ?? ''))
+          .join(':')}
         columns={columns}
         dataSource={rows?.items ?? []}
         loading={loading}

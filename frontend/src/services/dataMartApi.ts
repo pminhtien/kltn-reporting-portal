@@ -7,8 +7,9 @@ import type {
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
 
-async function request(path: string): Promise<unknown> {
+async function request(path: string, signal?: AbortSignal): Promise<unknown> {
   const response = await fetch(`${API_BASE}${path}`, {
+    signal,
     cache: 'no-store',
     headers: { Accept: 'application/json' },
   });
@@ -30,11 +31,15 @@ export async function readDataMartOverview(): Promise<DataMartOverview> {
 export async function readDataMartRows(
   tableName: DataMartTableName,
   query: DataMartQuery,
+  signal?: AbortSignal,
 ): Promise<DataMartRows> {
   const params = new URLSearchParams();
   Object.entries(query).forEach(([key, value]) => {
     if (value !== undefined && value !== '') params.set(key, String(value));
   });
   const suffix = params.size > 0 ? `?${params.toString()}` : '';
-  return await request(`/api/v1/data-mart/tables/${tableName}${suffix}`) as DataMartRows;
+  return await request(
+    `/api/v1/data-mart/tables/${tableName}${suffix}`,
+    signal,
+  ) as DataMartRows;
 }

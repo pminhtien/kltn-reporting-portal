@@ -82,6 +82,19 @@ FACT_TABLES = {
     "fact_qtdnd_monthly",
 }
 
+GRAIN_COLUMNS: dict[DataMartTableName, tuple[str, ...]] = {
+    "dim_date": ("date_sk",),
+    "dim_customer": ("customer_sk",),
+    "dim_branch": ("branch_sk",),
+    "dim_loan_contract": ("contract_sk",),
+    "dim_loan_disbursement": ("disbursement_sk",),
+    "dim_loan_product": ("product_sk",),
+    "dim_debt_group": ("debt_group_sk",),
+    "fact_contract_monthly": ("date_sk", "contract_sk"),
+    "fact_disbursement_monthly": ("date_sk", "disbursement_sk"),
+    "fact_qtdnd_monthly": ("date_sk", "customer_sk"),
+}
+
 
 def _json_value(value: Any) -> str | int | float | bool | None:
     if value is None or isinstance(value, (str, int, float, bool)):
@@ -109,6 +122,18 @@ class DataMartService:
     def _latest_loaded_at(self, db: Session) -> datetime | None:
         exists = db.execute(
             text("SELECT to_regclass('etl.etl_run')")
+        ).scalar_one_or_none()
+
+    def _fact_loaded_at(
+        self,
+        db: Session,
+        table_name: DataMartTableName,
+    ) -> datetime | None:
+        return db.execute(
+            text(f"""
+                SELECT MAX(etl_loaded_at)
+                FROM datamart.{table_name}
+            """)
         ).scalar_one_or_none()
         if exists is None:
             return None
@@ -141,6 +166,7 @@ class DataMartService:
                     """)
                 ).one()
                 data_from, data_to = period
+                loaded_at = self._fact_loaded_at(db, table_name)
             elif table_name == "dim_date":
                 period = db.execute(
                     text("""
@@ -149,6 +175,9 @@ class DataMartService:
                     """)
                 ).one()
                 data_from, data_to = period
+                loaded_at = latest_loaded_at
+            else:
+                loaded_at = latest_loaded_at
             tables.append(DataMartTable(
                 name=table_name,
                 kind=cast(Literal["DIMENSION", "FACT"], config["kind"]),
@@ -158,7 +187,7 @@ class DataMartService:
                 row_count=int(row_count),
                 data_from=data_from,
                 data_to=data_to,
-                loaded_at=latest_loaded_at,
+                loaded_at=loaded_at,
                 columns=columns,
             ))
         return DataMartOverview(
@@ -230,12 +259,16 @@ class DataMartService:
             """),
             params,
         ).scalar_one()
+        grain_columns = GRAIN_COLUMNS[table_name]
+        order_columns = ", ".join(
+            quoted(column) for column in grain_columns
+        )
         rows = db.execute(
             text(f"""
                 SELECT {quoted_columns}
                 FROM datamart.{table_name}
                 WHERE {where_clause}
-                ORDER BY {quoted(columns[0])}
+                ORDER BY {order_columns}
                 OFFSET :offset LIMIT :limit
             """),
             params,

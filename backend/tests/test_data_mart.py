@@ -41,3 +41,19 @@ def test_data_mart_rejects_period_for_dimension() -> None:
             filter_column=None,
             filter_value=None,
         )
+
+
+def test_fact_loaded_at_uses_max_etl_loaded_at() -> None:
+    db = MagicMock()
+    result = MagicMock()
+    result.scalar_one_or_none.return_value = "2026-12-14 00:00:00"
+    db.execute.return_value = result
+
+    value = DataMartService()._fact_loaded_at(
+        db,
+        "fact_disbursement_monthly",
+    )
+
+    assert value == "2026-12-14 00:00:00"
+    sql = str(db.execute.call_args.args[0])
+    assert "MAX(etl_loaded_at)" in sql
