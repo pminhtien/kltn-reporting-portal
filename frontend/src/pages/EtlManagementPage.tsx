@@ -21,6 +21,7 @@ import {
 import type { ColumnsType } from 'antd/es/table';
 import dayjs, { type Dayjs } from 'dayjs';
 import {
+  EtlApiError,
   readEtlOverview,
   readEtlRun,
   readEtlRuns,
@@ -84,6 +85,43 @@ function requestFromForm(values: FormValues): EtlRunRequest {
   return payload;
 }
 
+function remediationForError(code: string): string {
+  if (code === 'ETL_DB_CONFIGURATION_INVALID') {
+    return 'Cập nhật backend/.env: ETL_DB_HOST, ETL_DB_PORT, ETL_DB_NAME=kltn_sim, ETL_DB_USER=kltn_etl_executor và ETL_DB_PASSWORD bằng mật khẩu do DBA cấp; sau đó khởi động lại backend.';
+  }
+
+  if (code === 'ETL_CONNECTION_ERROR' || code === 'ETL_DB_CONNECTION_ERROR') {
+    return 'Kiểm tra PostgreSQL local đang chạy, role kltn_etl_executor tồn tại và mật khẩu/host/port trong backend/.env chính xác.';
+  }
+  if (code === 'ETL_HISTORY_MISSING') {
+    return 'Chạy thủ công docs/ETL_MVP_DATABASE.sql trên database kltn_sim để tạo bảng nhật ký ETL và cấp quyền.';
+  }
+  return 'Kiểm tra backend/.env, PostgreSQL local và docs/ETL_MVP_DATABASE.sql; xem chi tiết lỗi trong API ETL.';
+}
+
+function missingConditionLabel(code: string): string {
+  const labels: Record<string, string> = {
+    ETL_METADATA_UNAVAILABLE: 'Không thể truy vấn metadata ETL.',
+    WRONG_DATABASE: 'Database kết nối không phải kltn_sim.',
+    DATABASE_READ_ONLY: 'Kết nối ETL đang ở chế độ chỉ đọc.',
+    ETL_HISTORY_MISSING: 'Thiếu bảng etl.etl_run hoặc etl.etl_run_validation.',
+    ETL_HISTORY_UNAVAILABLE: 'Không thể truy vấn lịch sử ETL.',
+    ETL_OBJECTS_MISSING: 'Thiếu bảng, procedure hoặc sequence ETL.',
+    ETL_OBJECTS_UNAVAILABLE: 'Không thể truy vấn object ETL.',
+  };
+  return labels[code] ?? code;
+}
+
+function errorDetails(error: unknown): { code: string; message: string } {
+  if (error instanceof EtlApiError) {
+    return { code: error.code, message: error.message };
+  }
+  return {
+    code: 'UNKNOWN_ERROR',
+    message: error instanceof Error ? error.message : 'Không thể tải dữ liệu ETL.',
+  };
+}
+
 export default function EtlManagementPage() {
   const [form] = Form.useForm<FormValues>();
   const [overview, setOverview] = useState<EtlOverview | null>(null);
@@ -92,6 +130,14 @@ export default function EtlManagementPage() {
   const [selectedRun, setSelectedRun] = useState<EtlRunDetail | null>(null);
   const [selectedChecks, setSelectedChecks] = useState<EtlRunValidationItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [overviewError, setOverviewError] = useState<{
+    code: string;
+    message: string;
+  } | null>(null);
+  const [historyError, setHistoryError] = useState<{
+    code: string;
+    message: string;
+  } | null>(null);
   const [validating, setValidating] = useState(false);
   const [running, setRunning] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -104,27 +150,40 @@ export default function EtlManagementPage() {
     targetPage = 1,
     filter: EtlRunStatus | undefined = statusFilter,
   ) => {
-    const data = await readEtlRuns(targetPage, 20, filter);
-    setRuns(data.items);
-    setTotal(data.total);
-    setPage(data.page);
+    try {
+      const data = await readEtlRuns(targetPage, 20, filter);
+      setRuns(data.items);
+      setTotal(data.total);
+      setPage(data.page);
+      setHistoryError(null);
+    } catch (error) {
+      setHistoryError(errorDetails(error));
+      throw error;
+    }
   }, [statusFilter]);
 
   const refresh = useCallback(async () => {
     setLoading(true);
+    setOverviewError(null);
+    setHistoryError(null);
     try {
-      const [overviewData] = await Promise.all([
+      const [overviewResult, runsResult] = await Promise.allSettled([
         readEtlOverview(),
         refreshRuns(1, statusFilter),
       ]);
-      setOverview(overviewData);
-      form.setFieldsValue({
-        from_month: dayjs(overviewData.default_from_month),
-        to_month: dayjs(overviewData.default_to_month),
-      });
-    } catch (error) {
-      const text = error instanceof Error ? error.message : 'Không thể tải dữ liệu ETL.';
-      void message.error(text);
+      if (overviewResult.status === 'fulfilled') {
+        setOverview(overviewResult.value);
+        form.setFieldsValue({
+          from_month: dayjs(overviewResult.value.default_from_month),
+          to_month: dayjs(overviewResult.value.default_to_month),
+        });
+      } else {
+        setOverview(null);
+        setOverviewError(errorDetails(overviewResult.reason));
+      }
+      if (runsResult.status === 'rejected') {
+        setHistoryError(errorDetails(runsResult.reason));
+      }
     } finally {
       setLoading(false);
     }
@@ -215,31 +274,54 @@ export default function EtlManagementPage() {
       </div>
     </div>
 
+    {overviewError && <Alert
+      type="error"
+      showIcon
+      message={`Không thể tải tổng quan ETL (${overviewError.code})`}
+      description={<>
+        <div>{overviewError.message}</div>
+        <Text strong>Khắc phục:</Text> {remediationForError(overviewError.code)}
+      </>}
+      className="section-gap"
+    />}
+
     {overview?.missing_conditions.length ? <Alert
       type="warning"
       showIcon
       message="Còn điều kiện chưa sẵn sàng"
-      description={overview.missing_conditions.join(', ')}
+      description={<>
+        <div>{overview.missing_conditions.map(missingConditionLabel).join(' • ')}</div>
+        <Text strong>Khắc phục:</Text>{' '}
+        {remediationForError(overview.missing_conditions[0])}
+      </>}
       className="section-gap"
     /> : null}
 
     <Row gutter={[16, 16]}>
-      <Col xs={24} sm={12} lg={6}><Card><Statistic title="Bảng OLTP" value={overview?.oltp_table_count ?? 0} loading={loading} /></Card></Col>
-      <Col xs={24} sm={12} lg={6}><Card><Statistic title="Bảng Dimension" value={overview?.dimension_table_count ?? 0} loading={loading} /></Card></Col>
-      <Col xs={24} sm={12} lg={6}><Card><Statistic title="Bảng Fact" value={overview?.fact_table_count ?? 0} loading={loading} /></Card></Col>
-      <Col xs={24} sm={12} lg={6}><Card><Statistic title="Stored Procedure" value={overview?.procedure_count ?? 0} loading={loading} /></Card></Col>
+      <Col xs={24} sm={12} lg={6}><Card><Statistic title="Bảng OLTP" value={overview ? overview.oltp_table_count : '—'} loading={loading} /></Card></Col>
+      <Col xs={24} sm={12} lg={6}><Card><Statistic title="Bảng Dimension" value={overview ? overview.dimension_table_count : '—'} loading={loading} /></Card></Col>
+      <Col xs={24} sm={12} lg={6}><Card><Statistic title="Bảng Fact" value={overview ? overview.fact_table_count : '—'} loading={loading} /></Card></Col>
+      <Col xs={24} sm={12} lg={6}><Card><Statistic title="Stored Procedure" value={overview ? overview.procedure_count : '—'} loading={loading} /></Card></Col>
     </Row>
 
     <Card title="Tổng quan dữ liệu" bordered={false} className="section-gap">
       <Descriptions column={{ xs: 1, sm: 2, lg: 3 }} size="small">
-        <Descriptions.Item label="Database">{overview?.database.name ?? '—'}</Descriptions.Item>
-        <Descriptions.Item label="Chế độ ghi">{overview?.database.read_only === false ? 'Đã xác minh' : 'Chưa xác minh'}</Descriptions.Item>
-        <Descriptions.Item label="Phạm vi dữ liệu">{overview?.data_from_month && overview.data_to_month
-          ? `${overview.data_from_month} → ${overview.data_to_month}`
-          : 'Chưa xác định'}</Descriptions.Item>
-        <Descriptions.Item label="Kỳ Data Mart gần nhất">{overview?.latest_period ?? 'Chưa có'}</Descriptions.Item>
-        <Descriptions.Item label="Phiên ETL gần nhất">{overview?.latest_run?.run_id.slice(0, 8) ?? 'Chưa có'}</Descriptions.Item>
-        <Descriptions.Item label="Trạng thái phiên">{overview?.latest_run?.status ?? 'Chưa có'}</Descriptions.Item>
+        <Descriptions.Item label="Database">{overview ? overview.database.name ?? 'Chưa xác minh' : 'Chưa tải được'}</Descriptions.Item>
+        <Descriptions.Item label="Chế độ ghi">{overview
+          ? overview.database.read_only === false
+            ? 'Cho phép ghi'
+            : overview.database.read_only === true
+              ? 'Chỉ đọc'
+              : 'Chưa xác minh'
+          : 'Chưa tải được'}</Descriptions.Item>
+        <Descriptions.Item label="Phạm vi dữ liệu">{overview
+          ? overview.data_from_month && overview.data_to_month
+            ? `${overview.data_from_month} → ${overview.data_to_month}`
+            : 'Chưa có dữ liệu'
+          : 'Chưa tải được'}</Descriptions.Item>
+        <Descriptions.Item label="Kỳ Data Mart gần nhất">{overview ? overview.latest_period ?? 'Chưa có dữ liệu' : 'Chưa tải được'}</Descriptions.Item>
+        <Descriptions.Item label="Phiên ETL gần nhất">{overview ? overview.latest_run?.run_id.slice(0, 8) ?? 'Chưa có phiên' : 'Chưa tải được'}</Descriptions.Item>
+        <Descriptions.Item label="Trạng thái phiên">{overview ? overview.latest_run?.status ?? 'Chưa có phiên' : 'Chưa tải được'}</Descriptions.Item>
       </Descriptions>
     </Card>
 
@@ -320,10 +402,17 @@ export default function EtlManagementPage() {
         onChange={value => {
           setStatusFilter(value);
           setPage(1);
-          void refreshRuns(1, value);
+          void refreshRuns(1, value).catch(() => undefined);
         }}
       />}
     >
+      {historyError && <Alert
+        type="error"
+        showIcon
+        message={`Không thể tải lịch sử ETL (${historyError.code})`}
+        description={historyError.message}
+        style={{ marginBottom: 16 }}
+      />}
       <Table<EtlRunSummary>
         columns={columns}
         dataSource={runs}
@@ -333,7 +422,7 @@ export default function EtlManagementPage() {
           current: page,
           pageSize: 20,
           total,
-          onChange: value => void refreshRuns(value, statusFilter),
+          onChange: value => void refreshRuns(value, statusFilter).catch(() => undefined),
         }}
       />
     </Card>

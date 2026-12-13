@@ -52,3 +52,19 @@ cơ chế ETL hiện hành.
 - Frontend `npm run build`.
 - Kiểm tra `git diff --check`.
 - Không chạy integration thật hoặc ETL.
+
+## Vận hành ETL local — chẩn đoán hiện tại
+
+- `backend/.env` có `DB_USER=postgres` cho kết nối chỉ đọc hiện hành.
+- `backend/.env` chưa có `ETL_DB_USER`/`ETL_DB_PASSWORD`; API ETL trả
+  `ETL_DB_CONFIGURATION_INVALID`.
+- PostgreSQL `kltn_sim` có đủ 5 procedure ETL:
+  `load_all_months`, `load_contract_month`, `load_dimensions`,
+  `load_disbursement_month`, `load_qtdnd_month`.
+- Role `kltn_etl_executor` không tồn tại trong PostgreSQL local.
+- Hai bảng `etl.etl_run` và `etl.etl_run_validation` chưa tồn tại.
+- Không chạy DDL/DML/ETL; người dùng phải chạy thủ công
+  `docs/ETL_MVP_DATABASE.sql` sau khi DBA duyệt, rồi điền
+  `ETL_DB_USER=kltn_etl_executor` và mật khẩu do DBA cấp vào `backend/.env`.
+- Giao diện ETL đã tách lỗi tổng quan và lỗi lịch sử; khi API không tải được,
+  hiển thị `—`/“Chưa tải được” thay vì giả định số 0 và đưa ra hướng dẫn.
