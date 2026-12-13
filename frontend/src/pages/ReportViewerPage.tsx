@@ -1,12 +1,19 @@
 import { useState } from 'react';
-import { Button, Card, Empty, Space, Tabs, Typography } from 'antd';
-import { LogoutOutlined } from '@ant-design/icons';
+import { Button, Card, Empty, Layout, Menu, Space, Tooltip, Typography } from 'antd';
+import {
+  DashboardOutlined,
+  LogoutOutlined,
+  MenuFoldOutlined,
+  MenuUnfoldOutlined,
+  TableOutlined,
+} from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { clearSession, type ReportSession } from '../auth/session';
 import LocalDashboardPage from './LocalDashboardPage';
 import ReportTablePage from './ReportTablePage';
 
 const embedUrl = (import.meta.env.VITE_POWERBI_EMBED_URL ?? '').trim();
+const { Sider, Content } = Layout;
 const externalLinks = [
   {
     label: 'Power BI Service',
@@ -59,44 +66,85 @@ function ExternalReport() {
 
 export default function ReportViewerPage({ session }: { session: ReportSession }) {
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState('dashboard');
+  const [collapsed, setCollapsed] = useState(false);
+  const [activeMenu, setActiveMenu] = useState('dashboard');
   const logout = () => {
     clearSession();
     navigate('/login', { replace: true });
   };
 
-  return <main className="report-app">
-    <header className="report-header">
-      <div>
-        <Typography.Title level={4}>HỆ THỐNG BÁO CÁO QUẢN TRỊ</Typography.Title>
-        <Typography.Text type="secondary">Kiểm soát hoạt động tín dụng sau giải ngân</Typography.Text>
+  const menuItems = [
+    {
+      key: 'dashboard',
+      label: 'Dashboard',
+      icon: collapsed
+        ? <Tooltip title="Dashboard" placement="right"><DashboardOutlined /></Tooltip>
+        : <DashboardOutlined />,
+    },
+    {
+      key: 'table',
+      label: 'Báo cáo dạng bảng',
+      icon: collapsed
+        ? <Tooltip title="Báo cáo dạng bảng" placement="right"><TableOutlined /></Tooltip>
+        : <TableOutlined />,
+    },
+  ];
+
+  return <Layout className="report-app">
+    <Sider
+      width={220}
+      collapsedWidth={64}
+      collapsible
+      collapsed={collapsed}
+      onBreakpoint={setCollapsed}
+      breakpoint="lg"
+      trigger={null}
+      theme="dark"
+      className="report-sider"
+    >
+      <div className={`report-sider-toggle${collapsed ? ' report-sider-toggle-collapsed' : ''}`}>
+        <Button
+          type="text"
+          aria-label={collapsed ? 'Mở sidebar' : 'Thu gọn sidebar'}
+          icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+          onClick={() => setCollapsed(value => !value)}
+        />
       </div>
-      <Space size="middle" wrap>
-        <div className="report-user">
-          <strong>{session.userName}</strong>
-          <Typography.Text type="secondary">Người xem báo cáo</Typography.Text>
-        </div>
-        <Button icon={<LogoutOutlined />} onClick={logout}>Đăng xuất</Button>
-      </Space>
-    </header>
-    <section className="report-content">
-      <Tabs
-        className="report-tabs"
-        activeKey={activeTab}
-        onChange={setActiveTab}
-        items={[
-          { key: 'dashboard', label: 'Dashboard' },
-          { key: 'table', label: 'Báo cáo dạng bảng' },
-        ]}
+      <Menu
+        mode="inline"
+        theme="dark"
+        inlineCollapsed={collapsed}
+        selectedKeys={[activeMenu]}
+        items={menuItems}
+        onClick={({ key }) => setActiveMenu(key)}
       />
-      <div className="report-tab-panel" hidden={activeTab !== 'dashboard'}>
-        {session.method === 'EMBED' && <EmbedReport />}
-        {session.method === 'EXTERNAL' && <ExternalReport />}
-        {session.method === 'LOCAL' && <LocalDashboardPage />}
-      </div>
-      <div className="report-tab-panel" hidden={activeTab !== 'table'}>
-        <ReportTablePage />
-      </div>
-    </section>
-  </main>;
+    </Sider>
+    <Layout className="report-main-layout">
+      <header className="report-header">
+        <div>
+          <Typography.Title level={4}>HỆ THỐNG BÁO CÁO QUẢN TRỊ</Typography.Title>
+          <Typography.Text type="secondary">
+            Kiểm soát hoạt động tín dụng sau giải ngân
+          </Typography.Text>
+        </div>
+        <Space size="middle" wrap>
+          <div className="report-user">
+            <strong>{session.userName}</strong>
+            <Typography.Text type="secondary">Người xem báo cáo</Typography.Text>
+          </div>
+          <Button icon={<LogoutOutlined />} onClick={logout}>Đăng xuất</Button>
+        </Space>
+      </header>
+      <Content className="report-content">
+        <div className="report-tab-panel" hidden={activeMenu !== 'dashboard'}>
+          {session.method === 'EMBED' && <EmbedReport />}
+          {session.method === 'EXTERNAL' && <ExternalReport />}
+          {session.method === 'LOCAL' && <LocalDashboardPage />}
+        </div>
+        <div className="report-tab-panel" hidden={activeMenu !== 'table'}>
+          <ReportTablePage />
+        </div>
+      </Content>
+    </Layout>
+  </Layout>;
 }
