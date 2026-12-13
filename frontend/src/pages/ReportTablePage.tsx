@@ -34,14 +34,23 @@ import {
   ReportingApiError,
 } from '../services/reportingApi';
 import { downloadBC01Excel } from '../services/reportingExport';
+import BC02Report from './reporting/BC02Report';
+import BC03Report from './reporting/BC03Report';
+import BC04Report from './reporting/BC04Report';
+import BC05Report from './reporting/BC05Report';
+import {
+  PrintReportButton,
+  ReportTermNote,
+  type PrintSection,
+} from './reporting/reportingUi';
 
 
 const REPORT_OPTIONS = [
   { value: 'BC01', label: 'BC01 — Quy mô và biến động dư nợ' },
-  { value: 'BC02', label: 'BC02 — Chất lượng tín dụng (chưa triển khai)', disabled: true },
-  { value: 'BC03', label: 'BC03 — Nghĩa vụ trả nợ và cơ cấu (chưa triển khai)', disabled: true },
-  { value: 'BC04', label: 'BC04 — Tài sản bảo đảm và kiểm tra (chưa triển khai)', disabled: true },
-  { value: 'BC05', label: 'BC05 — Hoạt động QTDND (chưa triển khai)', disabled: true },
+  { value: 'BC02', label: 'BC02 — Chất lượng tín dụng' },
+  { value: 'BC03', label: 'BC03 — Nghĩa vụ trả nợ và cơ cấu' },
+  { value: 'BC04', label: 'BC04 — Tài sản bảo đảm và kiểm tra' },
+  { value: 'BC05', label: 'BC05 — Hoạt động QTDND' },
 ];
 
 const SORT_FIELDS: Record<string, BC01SortBy> = {
@@ -96,7 +105,7 @@ function defaultQuery(
   };
 }
 
-export default function ReportTablePage() {
+function BC01Report() {
   const [filterOptions, setFilterOptions] = useState<BC01FilterOptions | null>(null);
   const [range, setRange] = useState<[Dayjs, Dayjs] | null>(null);
   const [branchId, setBranchId] = useState<number>();
@@ -346,6 +355,70 @@ export default function ReportTablePage() {
     ? `${dayjs(data.period.from_month).format('MM/YYYY')} - ${dayjs(data.period.to_month).format('MM/YYYY')}`
     : '';
 
+  const printSections = useMemo<PrintSection[]>(() => {
+    if (!data) return [];
+    const identity = [
+      { label: 'Chi nhánh', align: 'left' as const },
+      { label: 'Mã khách hàng', align: 'left' as const },
+      { label: 'Tên khách hàng', align: 'left' as const },
+      { label: 'Số hợp đồng', align: 'left' as const },
+      { label: 'Số giấy nhận nợ', align: 'left' as const },
+    ];
+    const identityRow = (item: BC01Item) => [
+      item.branch_name,
+      item.customer_code,
+      item.customer_name,
+      item.contract_no,
+      item.debt_note_no,
+    ];
+    return [
+      {
+        title: 'Thông tin nhận diện và sản phẩm',
+        columns: [
+          ...identity,
+          { label: 'Loại khách hàng', align: 'left' as const },
+          { label: 'Sản phẩm tín dụng', align: 'left' as const },
+        ],
+        rows: data.items.map(item => [
+          ...identityRow(item),
+          formatCustomerType(item.customer_type),
+          item.product_name,
+        ]),
+      },
+      {
+        title: 'Biến động dư nợ',
+        columns: [
+          ...identity,
+          { label: 'Dư nợ đầu kỳ', align: 'right' as const },
+          { label: 'Giải ngân trong kỳ', align: 'right' as const },
+          { label: 'Thu nợ gốc trong kỳ', align: 'right' as const },
+          { label: 'Dư nợ cuối kỳ', align: 'right' as const },
+          { label: 'Biến động dư nợ', align: 'right' as const },
+        ],
+        rows: data.items.map(item => [
+          ...identityRow(item),
+          formatDecimal(item.opening_balance),
+          formatDecimal(item.disbursement_amount),
+          formatDecimal(item.principal_collected),
+          formatDecimal(item.ending_balance),
+          formatDecimal(item.balance_change),
+        ]),
+        totals: [
+          'TỔNG CỘNG',
+          '',
+          '',
+          '',
+          '',
+          formatDecimal(data.totals.opening_balance),
+          formatDecimal(data.totals.disbursement_amount),
+          formatDecimal(data.totals.principal_collected),
+          formatDecimal(data.totals.ending_balance),
+          formatDecimal(data.totals.balance_change),
+        ],
+      },
+    ];
+  }, [data]);
+
   return <div className="report-table-page">
     <Card className="report-filter-card" variant="borderless">
       <div className="report-table-heading">
@@ -354,18 +427,14 @@ export default function ReportTablePage() {
           <Typography.Text type="secondary">
             BC01 — Quy mô và biến động dư nợ
           </Typography.Text>
+          <ReportTermNote>
+            Dư nợ đầu kỳ là dư nợ cuối kỳ tháng trước; giải ngân, thu gốc và dư nợ cuối kỳ được tính theo kỳ báo cáo.
+          </ReportTermNote>
         </div>
         <Typography.Text type="secondary">Đơn vị: VND</Typography.Text>
       </div>
 
       <Form layout="vertical" className="report-filter-form">
-        <Form.Item label="Loại báo cáo">
-          <Select
-            value="BC01"
-            options={REPORT_OPTIONS}
-            disabled={!filterOptions}
-          />
-        </Form.Item>
         <Form.Item label="Khoảng thời gian báo cáo">
           <DatePicker.RangePicker
             picker="month"
@@ -449,6 +518,14 @@ export default function ReportTablePage() {
         >
           Xuất Excel
         </Button>
+        <PrintReportButton
+          disabled={!data}
+          reportCode="BC01"
+          title="Quy mô và biến động dư nợ"
+          period={periodLabel}
+          unit="VND"
+          sections={printSections}
+        />
         {periodLabel && <Typography.Text type="secondary">Kỳ: {periodLabel}</Typography.Text>}
       </Space>
     </Card>
@@ -478,5 +555,30 @@ export default function ReportTablePage() {
         </Table.Summary> : undefined}
       />
     </Card>
+  </div>;
+}
+
+type ReportCode = 'BC01' | 'BC02' | 'BC03' | 'BC04' | 'BC05';
+
+export default function ReportTablePage() {
+  const [reportCode, setReportCode] = useState<ReportCode>('BC01');
+
+  return <div className="report-table-shell">
+    <Card className="report-selector-card" variant="borderless">
+      <Form layout="vertical">
+        <Form.Item label="Loại báo cáo">
+          <Select
+            value={reportCode}
+            options={REPORT_OPTIONS}
+            onChange={setReportCode}
+          />
+        </Form.Item>
+      </Form>
+    </Card>
+    {reportCode === 'BC01' && <BC01Report />}
+    {reportCode === 'BC02' && <BC02Report />}
+    {reportCode === 'BC03' && <BC03Report />}
+    {reportCode === 'BC04' && <BC04Report />}
+    {reportCode === 'BC05' && <BC05Report />}
   </div>;
 }

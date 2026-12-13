@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { BankOutlined } from '@ant-design/icons';
-import { Button, Card, Form, Select, Typography } from 'antd';
+import { Button, Card, Form, Input, Select, Typography } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import { createSession, DEMO_USERS, saveSession, type DemoUserId } from '../auth/session';
 
@@ -22,11 +22,17 @@ export default function LoginPage() {
     <Card className="login-card" variant="borderless">
       <Typography.Title level={3}>Đăng nhập</Typography.Title>
       <Form layout="vertical" onFinish={submit}>
-        <Form.Item label="Người dùng" required>
+        <Form.Item label="Tài khoản" required>
           <Select
             value={selectedUser}
             onChange={setSelectedUser}
             options={DEMO_USERS.map(user => ({ value: user.id, label: user.name }))}
+          />
+        </Form.Item>
+        <Form.Item label="Mật khẩu">
+          <Input.Password
+            placeholder="Nhập mật khẩu"
+            autoComplete="current-password"
           />
         </Form.Item>
         <Button type="primary" htmlType="submit" block size="large">

@@ -66,7 +66,7 @@ function ExternalReport() {
 
 export default function ReportViewerPage({ session }: { session: ReportSession }) {
   const navigate = useNavigate();
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(true);
   const [activeMenu, setActiveMenu] = useState('dashboard');
   const logout = () => {
     clearSession();
@@ -96,8 +96,6 @@ export default function ReportViewerPage({ session }: { session: ReportSession }
       collapsedWidth={64}
       collapsible
       collapsed={collapsed}
-      onBreakpoint={setCollapsed}
-      breakpoint="lg"
       trigger={null}
       theme="dark"
       className="report-sider"
