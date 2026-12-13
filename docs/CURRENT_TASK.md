@@ -1,41 +1,70 @@
-# Nhiệm vụ hiện hành: DEMO-001 — Đăng nhập và không gian xem báo cáo
+# Nhiệm vụ hiện hành: DEMO-002 — Báo cáo quản trị dạng bảng
 
-Ngày bàn giao 13/12/2026. Chủ dự án đã phê duyệt thay thế nhiệm vụ FIX-02–06.
-Giữ nguyên mã nguồn đã phát triển; tạm hoãn chức năng quản trị và PostgreSQL.
+Ngày cập nhật 13/12/2026. Giữ nguyên luồng DEMO-001 và dashboard hiện tại.
 
 ## Mục tiêu
-Xây dựng giao diện web localhost phục vụ người xem báo cáo, gồm đăng nhập mô phỏng,
-sessionStorage, route guard, layout chung và ba phương thức xem báo cáo.
 
-## Phạm vi bắt buộc
+Bổ sung tab Báo cáo dạng bảng bên cạnh Dashboard cho cả ba User. Module dùng chung,
+triển khai hoàn chỉnh BC01 từ Data Mart và chuẩn bị danh mục BC02–BC05 chưa triển khai.
 
-1. Trang `/login`: tiêu đề "HỆ THỐNG BÁO CÁO QUẢN TRỊ", phụ đề
-   "Kiểm soát hoạt động tín dụng sau giải ngân", dropdown User 1/User 2/User 3,
-   mặc định User 1, nút Đăng nhập; không có mật khẩu.
-2. Ba User có vai trò `REPORT_VIEWER`; ánh xạ nội bộ User 1 → EMBED,
-   User 2 → EXTERNAL, User 3 → LOCAL. Kiểm tra sessionStorage hợp lệ;
-   chưa đăng nhập chuyển `/login`, đã đăng nhập truy cập `/login` chuyển `/reports`,
-   truy cập trang quản trị trực tiếp chuyển `/reports`, đăng xuất xóa phiên.
-3. Header `/reports`: tên hệ thống, tên User, vai trò Người xem báo cáo,
-   nút đăng xuất. Không có menu quản trị hoặc dropdown đổi phương thức xem.
-4. EMBED: URL cấu hình qua `VITE_POWERBI_EMBED_URL`, iframe Secure Embed,
-   không dùng Publish to web; hiển thị trạng thái khi chưa cấu hình.
-5. EXTERNAL: chỉ hiển thị liên kết/tệp được cấu hình qua
-   `VITE_POWERBI_SERVICE_URL`, `VITE_POWERBI_PBIX_URL`,
-   `VITE_POWERBI_PDF_URL`, `VITE_POWERBI_PPT_URL`.
-6. LOCAL: dashboard trực tiếp dùng Chart.js, đọc `public/demo-data/report-data.json`
-   hoặc `public/demo-data/report-data.csv`; 5 nhóm BC01–BC05.
-   Không bịa số liệu; khi chưa có dữ liệu, hiển thị trạng thái chưa cấu hình.
-7. Giao diện tiếng Việt, phong cách ngân hàng xanh dương/trắng/xám,
-   responsive và ưu tiên diện tích dashboard.
+## Phạm vi đã triển khai
 
-## Không triển khai
-- Không tiếp tục FIX-02–06.
-- Không thay đổi PostgreSQL, schema, ETL hoặc dữ liệu.
-- Không xóa mã nguồn cũ; route quản trị chỉ bị guard chuyển về `/reports`.
-- Không commit .env, PBIX, database dump hoặc bí mật.
+1. Trang `/reports` có hai tab:
+   - Dashboard: giữ nguyên phương thức hiển thị của từng User.
+   - Báo cáo dạng bảng: module dùng chung cho cả ba User.
+2. Tab Dashboard được giữ mounted khi chuyển tab để bảo toàn iframe/dashboard.
+3. BC01 có:
+   - Dropdown loại báo cáo, BC02–BC05 hiển thị chưa triển khai.
+   - Bộ lọc kỳ báo cáo, chi nhánh, loại khách hàng, sản phẩm, tìm kiếm.
+   - Tra cứu, làm mới, xuất Excel.
+   - Ant Design Table cố định header, cuộn ngang, phân trang 20/50/100.
+   - Dòng tổng cộng trên toàn bộ dữ liệu thỏa mãn bộ lọc.
+4. Backend FastAPI module `reporting` riêng:
+   - `GET /api/v1/reporting/bc01/filter-options`.
+   - `GET /api/v1/reporting/bc01`.
+   - SELECT chỉ đọc, SQL tham số hóa, allow-list sort, phân trang.
+   - Không phụ thuộc module `source_data`.
+5. Xuất `.xlsx` tại trình duyệt, chứa tên báo cáo, kỳ, bộ lọc, tiêu đề cột,
+   dữ liệu toàn bộ theo bộ lọc và dòng tổng cộng.
 
-## Nghiệm thu
-- `npm run build` phải thành công.
-- Kiểm tra luồng login/logout/reload/direct URL cho cả ba User.
-- Không cần backend hoặc PostgreSQL cho DEMO-001.
+## Nguồn dữ liệu BC01
+
+Data Mart `datamart.fact_disbursement_monthly` có grain
+`disbursement_sk` × tháng. Các trường dùng:
+
+- `ending_principal_balance`.
+- `monthly_disbursed_amount`.
+- `monthly_principal_collected`.
+
+BC01 xác định:
+
+- Dư nợ đầu kỳ = dư nợ cuối kỳ của tháng liền trước kỳ báo cáo.
+- Giải ngân trong kỳ = tổng `monthly_disbursed_amount` trong kỳ.
+- Thu gốc trong kỳ = tổng `monthly_principal_collected` trong kỳ.
+- Dư nợ cuối kỳ = dư nợ cuối kỳ của tháng kết thúc kỳ.
+- Biến động dư nợ = dư nợ cuối kỳ − dư nợ đầu kỳ.
+
+Đã kiểm tra công thức trên 1.597 dòng fact hiện có:
+
+`dư đầu kỳ + giải ngân − thu gốc = dư cuối kỳ`
+
+Không cộng snapshot dư nợ qua nhiều tháng. Chỉ lấy dữ liệu hợp đồng ACTIVE
+và giấy nhận nợ POSTED theo quy tắc nghiệp vụ hiện hành.
+
+## Chưa triển khai
+
+- BC02–BC05 chỉ có trong dropdown và được đánh dấu chưa triển khai.
+- Không thay đổi dashboard Power BI, logic đăng nhập, đăng xuất hoặc phân quyền.
+- Không thêm chức năng quản trị, schema, ETL hoặc ghi dữ liệu.
+
+## Kiểm thử
+
+- `backend/.venv/Scripts/python.exe -m pytest -q`: toàn bộ test backend.
+- `frontend/npm run build`: TypeScript + Vite production build.
+- Kiểm tra read-only localhost BC01 qua API:
+  - Kỳ 2026-10-01 → 2026-10-01.
+  - Tổng 180 giấy nhận nợ.
+  - Trang 20 dòng, 9 trang.
+  - Tổng dư nợ cuối kỳ 106.657.094.250 VND.
+
+Không chạy migration, seed, ETL, dump hoặc ghi PostgreSQL.

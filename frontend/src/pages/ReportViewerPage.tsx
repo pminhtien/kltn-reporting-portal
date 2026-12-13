@@ -1,8 +1,10 @@
-import { Button, Card, Empty, Space, Typography } from 'antd';
+import { useState } from 'react';
+import { Button, Card, Empty, Space, Tabs, Typography } from 'antd';
 import { LogoutOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { clearSession, type ReportSession } from '../auth/session';
 import LocalDashboardPage from './LocalDashboardPage';
+import ReportTablePage from './ReportTablePage';
 
 const embedUrl = (import.meta.env.VITE_POWERBI_EMBED_URL ?? '').trim();
 const externalLinks = [
@@ -57,6 +59,7 @@ function ExternalReport() {
 
 export default function ReportViewerPage({ session }: { session: ReportSession }) {
   const navigate = useNavigate();
+  const [activeTab, setActiveTab] = useState('dashboard');
   const logout = () => {
     clearSession();
     navigate('/login', { replace: true });
@@ -77,9 +80,23 @@ export default function ReportViewerPage({ session }: { session: ReportSession }
       </Space>
     </header>
     <section className="report-content">
-      {session.method === 'EMBED' && <EmbedReport />}
-      {session.method === 'EXTERNAL' && <ExternalReport />}
-      {session.method === 'LOCAL' && <LocalDashboardPage />}
+      <Tabs
+        className="report-tabs"
+        activeKey={activeTab}
+        onChange={setActiveTab}
+        items={[
+          { key: 'dashboard', label: 'Dashboard' },
+          { key: 'table', label: 'Báo cáo dạng bảng' },
+        ]}
+      />
+      <div className="report-tab-panel" hidden={activeTab !== 'dashboard'}>
+        {session.method === 'EMBED' && <EmbedReport />}
+        {session.method === 'EXTERNAL' && <ExternalReport />}
+        {session.method === 'LOCAL' && <LocalDashboardPage />}
+      </div>
+      <div className="report-tab-panel" hidden={activeTab !== 'table'}>
+        <ReportTablePage />
+      </div>
     </section>
   </main>;
 }
