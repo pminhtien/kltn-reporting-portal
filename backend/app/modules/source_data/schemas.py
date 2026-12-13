@@ -29,6 +29,21 @@ MonitoringType = Literal[
     "REPAYMENT_CHECK",
 ]
 MonitoringResult = Literal["NORMAL", "VIOLATION_FOUND"]
+SourceDataErrorCode = Literal[
+    "SOURCE_DATA_SERVICE_NOT_IMPLEMENTED",
+    "NOT_FOUND",
+    "QUERY_ERROR",
+    "QUERY_TIMEOUT",
+    "STATEMENT_TIMEOUT",
+    "LOCK_TIMEOUT",
+    "REQUEST_CANCELLED",
+    "DB_CONNECTION_LOST",
+    "DB_UNAVAILABLE",
+    "DB_NOT_CONFIGURED",
+    "DB_DRIVER_UNAVAILABLE",
+    "WRONG_DATABASE",
+    "HTTP_ERROR",
+]
 
 
 class ContractModel(BaseModel):
@@ -72,6 +87,31 @@ class FilterOption(ContractModel):
     label: str
 
 
+class ErrorDetail(ContractModel):
+    code: SourceDataErrorCode
+    message: str
+
+
+class ErrorEnvelope(ContractModel):
+    detail: ErrorDetail
+
+
+class ValidationErrorItem(ContractModel):
+    loc: list[str]
+    msg: str
+    type: str
+
+
+class ValidationErrorDetail(ContractModel):
+    code: Literal["VALIDATION_ERROR"]
+    message: str
+    errors: list[ValidationErrorItem]
+
+
+class ValidationErrorEnvelope(ContractModel):
+    detail: ValidationErrorDetail
+
+
 class Customer(ContractModel):
     customer_id: int
     customer_code: str
@@ -103,6 +143,13 @@ class Contract(ContractModel):
     disbursement_method: str | None
     repayment_method: str | None
     contract_status: ContractStatus
+    total_disbursement_amount: DecimalString | None
+    principal_paid: DecimalString | None
+    normal_interest_paid: DecimalString | None
+    overdue_interest_paid: DecimalString | None
+    fee_paid: DecimalString | None
+    remaining_principal: DecimalString | None
+    as_of_date: date | None
 
 
 class InterestRateHistory(ContractModel):
@@ -123,6 +170,14 @@ class Disbursement(ContractModel):
     maturity_date: date
     disbursement_status: DisbursementStatus
     interest_rates: list[InterestRateHistory]
+    principal_paid: DecimalString | None
+    normal_interest_paid: DecimalString | None
+    overdue_interest_paid: DecimalString | None
+    fee_paid: DecimalString | None
+    remaining_principal: DecimalString | None
+    normal_interest_rate: DecimalString | None
+    overdue_interest_rate: DecimalString | None
+    as_of_date: date | None
 
 
 class RepaymentScheduleDetail(ContractModel):
@@ -132,6 +187,8 @@ class RepaymentScheduleDetail(ContractModel):
     due_date: date
     principal_due: DecimalString
     interest_due: DecimalString
+    normal_interest_due: DecimalString | None
+    overdue_interest_due: DecimalString | None
     fee_due: DecimalString
 
 
@@ -142,6 +199,11 @@ class RepaymentSchedule(ContractModel):
     schedule_version: int
     effective_from: date
     details: list[RepaymentScheduleDetail]
+    total_principal_due: DecimalString | None
+    total_normal_interest_due: DecimalString | None
+    total_overdue_interest_due: DecimalString | None
+    total_fee_due: DecimalString | None
+    as_of_date: date | None
 
 
 class LoanTransactionAllocation(ContractModel):

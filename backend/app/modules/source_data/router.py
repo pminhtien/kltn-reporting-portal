@@ -2,7 +2,7 @@ import asyncio
 from collections.abc import Callable
 from concurrent.futures import CancelledError as FutureCancelledError
 from datetime import date
-from typing import Annotated, Literal, ParamSpec, Protocol, TypeVar
+from typing import Annotated, Literal, NoReturn, ParamSpec, Protocol, TypeVar
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pydantic import Field
@@ -27,6 +27,7 @@ from app.modules.source_data.schemas import (
     DateRangeParams,
     Disbursement,
     DisbursementStatus,
+    ErrorEnvelope,
     FilterOptionsResponse,
     LoanTransaction,
     MonitoringResult,
@@ -37,25 +38,42 @@ from app.modules.source_data.schemas import (
     QTDNDOperation,
     RepaymentSchedule,
     TransactionType,
+    ValidationErrorEnvelope,
 )
 
 
-router = APIRouter(prefix="/api/v1/source-data", tags=["Source Data"])
+router = APIRouter(
+    prefix="/api/v1/source-data",
+    tags=["Source Data"],
+    responses={
+        422: {"model": ValidationErrorEnvelope},
+        404: {"model": ErrorEnvelope},
+        499: {"model": ErrorEnvelope},
+        500: {"model": ErrorEnvelope},
+        501: {"model": ErrorEnvelope},
+        503: {"model": ErrorEnvelope},
+        504: {"model": ErrorEnvelope},
+    },
+)
 
 
 class SourceDataService(Protocol):
+    """Contract dịch vụ nhận Session chỉ đọc do get_db() cung cấp."""
+
     def list_customers(
         self,
+        db: Session,
         pagination: PaginationParams,
         customer_types: list[CustomerType] | None,
         customer_statuses: list[str] | None,
         affiliation_types: list[AffiliationType] | None,
     ) -> PaginatedResponse[Customer]: ...
 
-    def get_customer(self, customer_id: int) -> Customer: ...
+    def get_customer(self, db: Session, customer_id: int) -> Customer: ...
 
     def list_contracts(
         self,
+        db: Session,
         pagination: PaginationParams,
         branch_ids: list[int] | None,
         loan_product_ids: list[int] | None,
@@ -63,49 +81,70 @@ class SourceDataService(Protocol):
         date_range: DateRangeParams,
     ) -> PaginatedResponse[Contract]: ...
 
-    def get_contract(self, contract_id: int) -> Contract: ...
+    def get_contract(self, db: Session, contract_id: int) -> Contract: ...
 
     def list_disbursements(
         self,
+        db: Session,
         pagination: PaginationParams,
         loan_contract_ids: list[int] | None,
         disbursement_statuses: list[DisbursementStatus] | None,
         date_range: DateRangeParams,
     ) -> PaginatedResponse[Disbursement]: ...
 
-    def get_disbursement(self, disbursement_id: int) -> Disbursement: ...
+    def get_disbursement(
+        self,
+        db: Session,
+        disbursement_id: int,
+    ) -> Disbursement: ...
 
     def list_repayment_schedules(
         self,
+        db: Session,
         pagination: PaginationParams,
         disbursement_ids: list[int] | None,
         date_range: DateRangeParams,
     ) -> PaginatedResponse[RepaymentSchedule]: ...
 
-    def get_repayment_schedule(self, schedule_id: int) -> RepaymentSchedule: ...
+    def get_repayment_schedule(
+        self,
+        db: Session,
+        schedule_id: int,
+    ) -> RepaymentSchedule: ...
 
     def list_transactions(
         self,
+        db: Session,
         pagination: PaginationParams,
         disbursement_ids: list[int] | None,
         transaction_types: list[TransactionType] | None,
         date_range: DateRangeParams,
     ) -> PaginatedResponse[LoanTransaction]: ...
 
-    def get_transaction(self, loan_transaction_id: int) -> LoanTransaction: ...
+    def get_transaction(
+        self,
+        db: Session,
+        loan_transaction_id: int,
+    ) -> LoanTransaction: ...
 
     def list_collaterals(
         self,
+        db: Session,
         pagination: PaginationParams,
         collateral_types: list[str] | None,
         collateral_statuses: list[str] | None,
         owner_customer_ids: list[int] | None,
     ) -> PaginatedResponse[Collateral]: ...
 
-    def get_collateral(self, collateral_id: int) -> Collateral: ...
+    def get_collateral(
+        self,
+        db: Session,
+        collateral_id: int,
+    ) -> Collateral: ...
 
     def list_post_disbursement_monitoring(
         self,
+        db: Session,
         pagination: PaginationParams,
         loan_contract_ids: list[int] | None,
         monitoring_types: list[MonitoringType] | None,
@@ -115,11 +154,13 @@ class SourceDataService(Protocol):
 
     def get_post_disbursement_monitoring(
         self,
+        db: Session,
         monitoring_id: int,
     ) -> PostDisbursementMonitoring: ...
 
     def list_qtdnd_operations(
         self,
+        db: Session,
         pagination: PaginationParams,
         qtdnd_customer_ids: list[int] | None,
         operating_statuses: list[str] | None,
@@ -128,9 +169,13 @@ class SourceDataService(Protocol):
         date_range: DateRangeParams,
     ) -> PaginatedResponse[QTDNDOperation]: ...
 
-    def get_qtdnd_operation(self, snapshot_id: int) -> QTDNDOperation: ...
+    def get_qtdnd_operation(
+        self,
+        db: Session,
+        snapshot_id: int,
+    ) -> QTDNDOperation: ...
 
-    def filter_options(self) -> FilterOptionsResponse: ...
+    def filter_options(self, db: Session) -> FilterOptionsResponse: ...
 
 
 def get_source_data_service() -> SourceDataService:
@@ -148,16 +193,100 @@ T = TypeVar("T")
 
 
 def _sqlstate(exc: SQLAlchemyError) -> str | None:
-    candidates = (getattr(exc, "orig", None), exc.__cause__)
+    candidates = (exc, getattr(exc, "orig", None), exc.__cause__)
     for candidate in candidates:
         if candidate is None:
             continue
         sqlstate = getattr(candidate, "sqlstate", None)
         if sqlstate is None:
             sqlstate = getattr(candidate, "pgcode", None)
+        if sqlstate is None:
+            diag = getattr(candidate, "diag", None)
+            sqlstate = getattr(diag, "sqlstate", None)
         if isinstance(sqlstate, str):
             return sqlstate
     return None
+
+
+def _diagnostic_text(exc: SQLAlchemyError) -> str:
+    candidates = (getattr(exc, "orig", None), exc.__cause__)
+    text_parts: list[str] = []
+    for candidate in candidates:
+        if candidate is None:
+            continue
+        diag = getattr(candidate, "diag", None)
+        if diag is None:
+            continue
+        for attribute in ("message_primary", "message_detail", "context"):
+            value = getattr(diag, attribute, None)
+            if isinstance(value, str):
+                text_parts.append(value)
+    return " ".join(text_parts).lower()
+
+
+def _raise_sqlalchemy_error(exc: SQLAlchemyError) -> NoReturn:
+    sqlstate = _sqlstate(exc)
+    diagnostic = _diagnostic_text(exc)
+    connection_invalidated = bool(getattr(exc, "connection_invalidated", False))
+
+    if connection_invalidated or (
+        sqlstate is not None and sqlstate.startswith("08")
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "DB_CONNECTION_LOST",
+                "message": "Mất kết nối cơ sở dữ liệu.",
+            },
+        ) from exc
+
+    if sqlstate == "57014" and "statement timeout" in diagnostic:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail={
+                "code": "STATEMENT_TIMEOUT",
+                "message": "Câu truy vấn vượt thời gian cho phép.",
+            },
+        ) from exc
+
+    if sqlstate == "57014" and (
+        "user request" in diagnostic
+        or "query cancel" in diagnostic
+        or "query cancelled" in diagnostic
+    ):
+        raise HTTPException(
+            status_code=499,
+            detail={
+                "code": "REQUEST_CANCELLED",
+                "message": "Yêu cầu truy vấn đã bị hủy.",
+            },
+        ) from exc
+
+    if sqlstate == "55P03" and "lock timeout" in diagnostic:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail={
+                "code": "LOCK_TIMEOUT",
+                "message": "Truy vấn chờ khóa vượt thời gian cho phép.",
+            },
+        ) from exc
+
+    if isinstance(exc, SQLAlchemyTimeoutError):
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail={
+                "code": "QUERY_TIMEOUT",
+                "message": "Truy vấn dữ liệu nguồn hết thời gian.",
+            },
+        ) from exc
+
+    raise HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        detail={
+            "code": "QUERY_ERROR",
+            "message": "Không thể truy vấn dữ liệu nguồn.",
+        },
+    ) from exc
 
 
 def _call(method: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
@@ -205,23 +334,8 @@ def _call(method: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
             status_code=499,
             detail={"code": "REQUEST_CANCELLED", "message": "Yêu cầu truy vấn đã bị hủy."},
         ) from exc
-    except SQLAlchemyTimeoutError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail={"code": "QUERY_TIMEOUT", "message": "Truy vấn dữ liệu nguồn hết thời gian."},
-        ) from exc
     except SQLAlchemyError as exc:
-        sqlstate = _sqlstate(exc)
-        connection_invalidated = bool(getattr(exc, "connection_invalidated", False))
-        if connection_invalidated or (sqlstate is not None and sqlstate.startswith("08")):
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail={"code": "DB_CONNECTION_LOST", "message": "Mất kết nối cơ sở dữ liệu."},
-            ) from exc
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={"code": "QUERY_ERROR", "message": "Không thể truy vấn dữ liệu nguồn."},
-        ) from exc
+        _raise_sqlalchemy_error(exc)
 
 
 def pagination_params(
@@ -241,6 +355,13 @@ def date_range_params(
             detail={
                 "code": "VALIDATION_ERROR",
                 "message": "Dữ liệu đầu vào không hợp lệ.",
+                "errors": [
+                    {
+                        "loc": ["query", "date_from"],
+                        "msg": "date_from phải nhỏ hơn hoặc bằng date_to.",
+                        "type": "date_range",
+                    }
+                ],
             },
         )
     return DateRangeParams(date_from=date_from, date_to=date_to)
@@ -261,6 +382,7 @@ def list_customers(
     _ = _db
     return _call(
         service.list_customers,
+        _db,
         pagination,
         customer_type,
         customer_status,
@@ -275,7 +397,7 @@ def get_customer(
     _db: Annotated[Session, Depends(get_db)],
 ) -> Customer:
     _ = _db
-    return _call(service.get_customer, customer_id)
+    return _call(service.get_customer, _db, customer_id)
 
 
 @router.get("/contracts", response_model=PaginatedResponse[Contract])
@@ -291,6 +413,7 @@ def list_contracts(
     _ = _db
     return _call(
         service.list_contracts,
+        _db,
         pagination,
         branch_id,
         loan_product_id,
@@ -306,7 +429,7 @@ def get_contract(
     _db: Annotated[Session, Depends(get_db)],
 ) -> Contract:
     _ = _db
-    return _call(service.get_contract, contract_id)
+    return _call(service.get_contract, _db, contract_id)
 
 
 @router.get("/disbursements", response_model=PaginatedResponse[Disbursement])
@@ -321,6 +444,7 @@ def list_disbursements(
     _ = _db
     return _call(
         service.list_disbursements,
+        _db,
         pagination,
         loan_contract_id,
         disbursement_status,
@@ -335,7 +459,7 @@ def get_disbursement(
     _db: Annotated[Session, Depends(get_db)],
 ) -> Disbursement:
     _ = _db
-    return _call(service.get_disbursement, disbursement_id)
+    return _call(service.get_disbursement, _db, disbursement_id)
 
 
 @router.get("/repayment-schedules", response_model=PaginatedResponse[RepaymentSchedule])
@@ -349,6 +473,7 @@ def list_repayment_schedules(
     _ = _db
     return _call(
         service.list_repayment_schedules,
+        _db,
         pagination,
         disbursement_id,
         date_range,
@@ -362,7 +487,7 @@ def get_repayment_schedule(
     _db: Annotated[Session, Depends(get_db)],
 ) -> RepaymentSchedule:
     _ = _db
-    return _call(service.get_repayment_schedule, schedule_id)
+    return _call(service.get_repayment_schedule, _db, schedule_id)
 
 
 @router.get("/transactions", response_model=PaginatedResponse[LoanTransaction])
@@ -377,6 +502,7 @@ def list_transactions(
     _ = _db
     return _call(
         service.list_transactions,
+        _db,
         pagination,
         disbursement_id,
         transaction_type,
@@ -391,7 +517,7 @@ def get_transaction(
     _db: Annotated[Session, Depends(get_db)],
 ) -> LoanTransaction:
     _ = _db
-    return _call(service.get_transaction, loan_transaction_id)
+    return _call(service.get_transaction, _db, loan_transaction_id)
 
 
 @router.get("/collaterals", response_model=PaginatedResponse[Collateral])
@@ -406,6 +532,7 @@ def list_collaterals(
     _ = _db
     return _call(
         service.list_collaterals,
+        _db,
         pagination,
         collateral_type,
         collateral_status,
@@ -420,7 +547,7 @@ def get_collateral(
     _db: Annotated[Session, Depends(get_db)],
 ) -> Collateral:
     _ = _db
-    return _call(service.get_collateral, collateral_id)
+    return _call(service.get_collateral, _db, collateral_id)
 
 
 @router.get(
@@ -439,6 +566,7 @@ def list_post_disbursement_monitoring(
     _ = _db
     return _call(
         service.list_post_disbursement_monitoring,
+        _db,
         pagination,
         loan_contract_id,
         monitoring_type,
@@ -457,7 +585,7 @@ def get_post_disbursement_monitoring(
     _db: Annotated[Session, Depends(get_db)],
 ) -> PostDisbursementMonitoring:
     _ = _db
-    return _call(service.get_post_disbursement_monitoring, monitoring_id)
+    return _call(service.get_post_disbursement_monitoring, _db, monitoring_id)
 
 
 @router.get("/qtdnd-operations", response_model=PaginatedResponse[QTDNDOperation])
@@ -474,6 +602,7 @@ def list_qtdnd_operations(
     _ = _db
     return _call(
         service.list_qtdnd_operations,
+        _db,
         pagination,
         qtdnd_customer_id,
         operating_status,
@@ -490,7 +619,7 @@ def get_qtdnd_operation(
     _db: Annotated[Session, Depends(get_db)],
 ) -> QTDNDOperation:
     _ = _db
-    return _call(service.get_qtdnd_operation, snapshot_id)
+    return _call(service.get_qtdnd_operation, _db, snapshot_id)
 
 
 @router.get("/filter-options", response_model=FilterOptionsResponse)
@@ -499,4 +628,4 @@ def filter_options(
     _db: Annotated[Session, Depends(get_db)],
 ) -> FilterOptionsResponse:
     _ = _db
-    return _call(service.filter_options)
+    return _call(service.filter_options, _db)

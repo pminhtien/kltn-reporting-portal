@@ -18,6 +18,45 @@ export type MonitoringType =
   | 'COLLATERAL_CHECK'
   | 'REPAYMENT_CHECK';
 export type MonitoringResult = 'NORMAL' | 'VIOLATION_FOUND';
+export type SourceDataErrorCode =
+  | 'SOURCE_DATA_SERVICE_NOT_IMPLEMENTED'
+  | 'NOT_FOUND'
+  | 'QUERY_ERROR'
+  | 'QUERY_TIMEOUT'
+  | 'STATEMENT_TIMEOUT'
+  | 'LOCK_TIMEOUT'
+  | 'REQUEST_CANCELLED'
+  | 'DB_CONNECTION_LOST'
+  | 'DB_UNAVAILABLE'
+  | 'DB_NOT_CONFIGURED'
+  | 'DB_DRIVER_UNAVAILABLE'
+  | 'WRONG_DATABASE'
+  | 'HTTP_ERROR';
+
+export interface SourceDataErrorDetail {
+  code: SourceDataErrorCode;
+  message: string;
+}
+
+export interface SourceDataErrorEnvelope {
+  detail: SourceDataErrorDetail;
+}
+
+export interface ValidationErrorItem {
+  loc: string[];
+  msg: string;
+  type: string;
+}
+
+export interface ValidationErrorDetail {
+  code: 'VALIDATION_ERROR';
+  message: string;
+  errors: ValidationErrorItem[];
+}
+
+export interface ValidationErrorEnvelope {
+  detail: ValidationErrorDetail;
+}
 
 export interface SourceDataPage<T> {
   items: T[];
@@ -63,6 +102,13 @@ export interface Contract {
   disbursement_method: string | null;
   repayment_method: string | null;
   contract_status: ContractStatus;
+  total_disbursement_amount: DecimalString | null;
+  principal_paid: DecimalString | null;
+  normal_interest_paid: DecimalString | null;
+  overdue_interest_paid: DecimalString | null;
+  fee_paid: DecimalString | null;
+  remaining_principal: DecimalString | null;
+  as_of_date: ISODate | null;
 }
 
 export interface InterestRateHistory {
@@ -83,6 +129,14 @@ export interface Disbursement {
   maturity_date: ISODate;
   disbursement_status: DisbursementStatus;
   interest_rates: InterestRateHistory[];
+  principal_paid: DecimalString | null;
+  normal_interest_paid: DecimalString | null;
+  overdue_interest_paid: DecimalString | null;
+  fee_paid: DecimalString | null;
+  remaining_principal: DecimalString | null;
+  normal_interest_rate: DecimalString | null;
+  overdue_interest_rate: DecimalString | null;
+  as_of_date: ISODate | null;
 }
 
 export interface RepaymentScheduleDetail {
@@ -92,6 +146,8 @@ export interface RepaymentScheduleDetail {
   due_date: ISODate;
   principal_due: DecimalString;
   interest_due: DecimalString;
+  normal_interest_due: DecimalString | null;
+  overdue_interest_due: DecimalString | null;
   fee_due: DecimalString;
 }
 
@@ -102,6 +158,11 @@ export interface RepaymentSchedule {
   schedule_version: number;
   effective_from: ISODate;
   details: RepaymentScheduleDetail[];
+  total_principal_due: DecimalString | null;
+  total_normal_interest_due: DecimalString | null;
+  total_overdue_interest_due: DecimalString | null;
+  total_fee_due: DecimalString | null;
+  as_of_date: ISODate | null;
 }
 
 export interface LoanTransactionAllocation {
