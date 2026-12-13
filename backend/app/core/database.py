@@ -19,6 +19,10 @@ class DatabaseNotConfigured(Exception):
     """Chưa thiết lập tài khoản kết nối trên máy phát triển."""
 
 
+class EtlDatabaseConfigurationError(Exception):
+    """Cấu hình ETL không hợp lệ hoặc không phải kltn_sim."""
+
+
 @lru_cache
 def get_engine() -> Engine:
     settings = get_settings()
@@ -48,6 +52,42 @@ def get_engine() -> Engine:
             "options": (
                 "-c default_transaction_read_only=on "
                 "-c statement_timeout=3000 -c lock_timeout=2000"
+            ),
+        },
+        hide_parameters=True,
+        echo=False,
+    )
+
+
+@lru_cache
+def get_etl_engine() -> Engine:
+    settings = get_settings()
+    if not settings.etl_db_user.strip():
+        raise DatabaseNotConfigured()
+    if settings.etl_db_user.strip().lower() == "postgres":
+        raise EtlDatabaseConfigurationError()
+    if settings.etl_db_name != EXPECTED_DATABASE_NAME:
+        raise EtlDatabaseConfigurationError()
+
+    url = URL.create(
+        drivername="postgresql+psycopg",
+        username=settings.etl_db_user,
+        password=settings.etl_db_password.get_secret_value(),
+        host=settings.etl_db_host,
+        port=settings.etl_db_port,
+        database=settings.etl_db_name,
+    )
+    return create_engine(
+        url,
+        pool_pre_ping=True,
+        pool_size=2,
+        max_overflow=0,
+        pool_timeout=5,
+        connect_args={
+            "connect_timeout": 5,
+            "options": (
+                "-c default_transaction_read_only=off "
+                "-c statement_timeout=300000 -c lock_timeout=5000"
             ),
         },
         hide_parameters=True,

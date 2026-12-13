@@ -1,17 +1,18 @@
-export type DemoUserId = 'USER_1' | 'USER_2' | 'USER_3';
+export type DemoUserId = 'USER_1' | 'USER_2' | 'USER_3' | 'USER_4';
 export type ReportMethod = 'EMBED' | 'EXTERNAL' | 'LOCAL';
 
 export interface ReportSession {
   userId: DemoUserId;
-  userName: 'User 1' | 'User 2' | 'User 3';
-  role: 'REPORT_VIEWER';
-  method: ReportMethod;
+  userName: 'User 1' | 'User 2' | 'User 3' | 'User 4';
+  role: 'REPORT_VIEWER' | 'DATA_ADMIN';
+  method: ReportMethod | null;
 }
 
 export const DEMO_USERS = [
   { id: 'USER_1', name: 'User 1', method: 'EMBED' },
   { id: 'USER_2', name: 'User 2', method: 'EXTERNAL' },
   { id: 'USER_3', name: 'User 3', method: 'LOCAL' },
+  { id: 'USER_4', name: 'User 4', method: null },
 ] as const;
 
 export const SESSION_KEY = 'demo-report-session';
@@ -26,7 +27,7 @@ export function createSession(userId: DemoUserId): ReportSession {
   return {
     userId: user.id,
     userName: user.name,
-    role: 'REPORT_VIEWER',
+    role: user.id === 'USER_4' ? 'DATA_ADMIN' : 'REPORT_VIEWER',
     method: user.method,
   };
 }
@@ -41,14 +42,12 @@ export function readSession(): ReportSession | null {
     if (!raw) return null;
     const value: unknown = JSON.parse(raw);
     if (!isRecord(value)) return null;
-    if (value.role !== 'REPORT_VIEWER') return null;
-    if (value.userId !== 'USER_1'
-      && value.userId !== 'USER_2'
-      && value.userId !== 'USER_3') return null;
+    if (value.userId !== 'USER_1' && value.userId !== 'USER_2'
+      && value.userId !== 'USER_3' && value.userId !== 'USER_4') return null;
     const expected = createSession(value.userId);
-    if (value.userName !== expected.userName || value.method !== expected.method) {
-      return null;
-    }
+    if (value.userName !== expected.userName
+      || value.role !== expected.role
+      || value.method !== expected.method) return null;
     return expected;
   } catch {
     return null;

@@ -46,6 +46,31 @@ npm run dev
 
 Mở `http://127.0.0.1:5173`. Không dùng `localhost` thay thế nếu chưa cấu hình CORS tương ứng. Không mở host `0.0.0.0` hoặc công khai cổng khi chưa có xác thực. Frontend mặc định gọi `http://127.0.0.1:8000`.
 
+## 3.1. Cấu hình ETL MVP
+
+Sau khi DBA review, chạy thủ công `docs/ETL_MVP_DATABASE.sql` trên database
+`kltn_sim`. File này tạo bảng nhật ký, role `kltn_etl_executor` và GRANT
+cần thiết; không chứa mật khẩu. Đặt mật khẩu role ngoài repository rồi điền
+`ETL_DB_PASSWORD` trong `backend/.env`.
+
+Không dùng tài khoản `postgres` cho ETL. Backend từ chối `ETL_DB_USER=postgres`
+và chỉ cho phép `ETL_DB_NAME=kltn_sim`. Nếu chưa tạo bảng nhật ký hoặc chưa
+đủ quyền, API ETL trả điều kiện còn thiếu thay vì chạy ETL.
+
+`ETL_DEFAULT_FROM_MONTH=2025-01-01` và `ETL_DEFAULT_TO_MONTH=2026-10-01`
+định nghĩa phạm vi mặc định của chế độ nạp toàn bộ.
+
+### Sử dụng Quản lý ETL
+
+1. Chọn `USER_4` trên màn hình đăng nhập demo.
+2. Mở `/etl`; `USER_1`–`USER_3` không được truy cập trang quản trị.
+3. Chọn nạp toàn bộ, khoảng tháng hoặc một tháng.
+4. Nhấn **Kiểm tra điều kiện**, sau đó nhấn **Chạy ETL** và xác nhận.
+5. Kết quả thực thi, chất lượng dữ liệu và lịch sử được hiển thị trên cùng trang.
+
+Khi chưa chạy `docs/ETL_MVP_DATABASE.sql` hoặc chưa cấp quyền `kltn_etl_executor`,
+Backend trả điều kiện còn thiếu. Không chạy ETL thật từ chế độ test.
+
 ## 4. Health API
 
 | Endpoint | Kết quả |

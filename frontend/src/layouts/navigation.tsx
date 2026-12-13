@@ -2,7 +2,6 @@ import {
   AppstoreOutlined, DatabaseOutlined, DashboardOutlined, ApartmentOutlined,
   ExperimentOutlined, BarChartOutlined, FileTextOutlined, SettingOutlined,
 } from '@ant-design/icons';
-
 export const navigation = [
   { path: '/', label: 'Tổng quan', icon: <DashboardOutlined /> },
   { path: '/source', label: 'Dữ liệu nguồn', icon: <DatabaseOutlined /> },

@@ -3,6 +3,7 @@ import { Layout, Menu, Tag, Typography, Button } from 'antd';
 import { BankOutlined, LockOutlined, MenuFoldOutlined, MenuUnfoldOutlined } from '@ant-design/icons';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { navigation } from './navigation';
+import { clearSession, readSession } from '../auth/session';
 
 const { Sider, Header, Content } = Layout;
 
@@ -10,7 +11,13 @@ export default function MainLayout() {
   const [collapsed, setCollapsed] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
+  const session = readSession();
   const active = navigation.find(item => item.path === location.pathname);
+
+  const logout = () => {
+    clearSession();
+    navigate('/login', { replace: true });
+  };
 
   return (
     <Layout className="app-shell">
@@ -34,7 +41,8 @@ export default function MainLayout() {
               onClick={() => setCollapsed(value => !value)} />
             <Typography.Text strong>{active?.label ?? 'Trang không tồn tại'}</Typography.Text>
           </div>
-          <Tag icon={<LockOutlined />} color="blue">Môi trường cục bộ</Tag>
+          <Tag icon={<LockOutlined />} color="blue">{session?.userName}</Tag>
+          <Button onClick={logout}>Đăng xuất</Button>
         </Header>
         <Content className="main-content"><Outlet /></Content>
       </Layout>

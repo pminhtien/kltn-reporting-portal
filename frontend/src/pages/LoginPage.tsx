@@ -10,7 +10,7 @@ export default function LoginPage() {
 
   const submit = () => {
     saveSession(createSession(selectedUser));
-    navigate('/reports', { replace: true });
+    navigate(selectedUser === 'USER_4' ? '/' : '/reports', { replace: true });
   };
 
   return <main className="login-page">

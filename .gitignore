@@ -28,6 +28,7 @@ Thumbs.db
 
 # Không lưu dữ liệu ngân hàng hoặc bản sao CSDL trong repository
 *.sql
+!docs/ETL_MVP_DATABASE.sql
 *.backup
 *.pbix
 *.dump

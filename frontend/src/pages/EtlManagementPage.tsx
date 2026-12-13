@@ -1,0 +1,309 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Alert,
+  Button,
+  Card,
+  Col,
+  DatePicker,
+  Descriptions,
+  Form,
+  Modal,
+  Row,
+  Select,
+  Space,
+  Statistic,
+  Table,
+  Tag,
+  Typography,
+  message,
+} from 'antd';
+import type { ColumnsType } from 'antd/es/table';
+import dayjs, { type Dayjs } from 'dayjs';
+import {
+  readEtlOverview,
+  readEtlRun,
+  readEtlRuns,
+  readEtlValidation,
+  runEtl,
+  validateEtl,
+} from '../services/etlApi';
+import type {
+  EtlOverview,
+  EtlRunDetail,
+  EtlRunRequest,
+  EtlRunSummary,
+  EtlRunValidationItem,
+  EtlRunType,
+  EtlValidateResponse,
+} from '../types/etl';
+
+const { Title, Text } = Typography;
+
+interface FormValues {
+  run_type: EtlRunType;
+  from_month?: Dayjs;
+  to_month?: Dayjs;
+  month?: Dayjs;
+}
+
+function statusColor(status: string): string {
+  if (status === 'SUCCESS' || status === 'PASSED') return 'green';
+  if (status === 'FAILED') return 'red';
+  if (status === 'RUNNING' || status === 'PENDING') return 'blue';
+  return 'default';
+}
+
+function requestFromForm(values: FormValues): EtlRunRequest {
+  const payload: EtlRunRequest = { run_type: values.run_type };
+  if (values.from_month) payload.from_month = values.from_month.format('YYYY-MM-DD');
+  if (values.to_month) payload.to_month = values.to_month.format('YYYY-MM-DD');
+  if (values.month) payload.month = values.month.format('YYYY-MM-DD');
+  return payload;
+}
+
+export default function EtlManagementPage() {
+  const [form] = Form.useForm<FormValues>();
+  const [overview, setOverview] = useState<EtlOverview | null>(null);
+  const [runs, setRuns] = useState<EtlRunSummary[]>([]);
+  const [validation, setValidation] = useState<EtlValidateResponse | null>(null);
+  const [selectedRun, setSelectedRun] = useState<EtlRunDetail | null>(null);
+  const [selectedChecks, setSelectedChecks] = useState<EtlRunValidationItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [validating, setValidating] = useState(false);
+  const [running, setRunning] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+
+  const refreshRuns = useCallback(async (targetPage = 1) => {
+    const data = await readEtlRuns(targetPage, 20);
+    setRuns(data.items);
+    setTotal(data.total);
+    setPage(data.page);
+  }, []);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [overviewData] = await Promise.all([
+        readEtlOverview(),
+        refreshRuns(1),
+      ]);
+      setOverview(overviewData);
+      form.setFieldsValue({
+        from_month: dayjs(overviewData.default_from_month),
+        to_month: dayjs(overviewData.default_to_month),
+      });
+    } catch (error) {
+      const text = error instanceof Error ? error.message : 'Không thể tải dữ liệu ETL.';
+      void message.error(text);
+    } finally {
+      setLoading(false);
+    }
+  }, [form, refreshRuns]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const handleValidate = async () => {
+    try {
+      const values = await form.validateFields();
+      setValidating(true);
+      const result = await validateEtl(requestFromForm(values));
+      setValidation(result);
+      if (!result.valid) void message.warning('Có điều kiện chưa đạt.');
+    } catch (error) {
+      const text = error instanceof Error ? error.message : 'Không thể kiểm tra điều kiện.';
+      void message.error(text);
+    } finally {
+      setValidating(false);
+    }
+  };
+
+  const handleRun = async () => {
+    try {
+      const values = await form.validateFields();
+      setRunning(true);
+      setConfirmOpen(false);
+      const result = await runEtl(requestFromForm(values));
+      setSelectedRun(result);
+      await refreshRuns(1);
+      await refresh();
+      if (result.status === 'SUCCESS') {
+        void message.success('ETL hoàn thành.');
+      } else {
+        void message.error(result.error_message ?? 'ETL thất bại.');
+      }
+    } catch (error) {
+      const text = error instanceof Error ? error.message : 'Không thể chạy ETL.';
+      void message.error(text);
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const showDetail = async (run: EtlRunSummary) => {
+    try {
+      const [detail, quality] = await Promise.all([
+        readEtlRun(run.run_id),
+        readEtlValidation(run.run_id),
+      ]);
+      setSelectedRun(detail);
+      setSelectedChecks(quality.items);
+    } catch (error) {
+      const text = error instanceof Error ? error.message : 'Không thể tải chi tiết.';
+      void message.error(text);
+    }
+  };
+
+  const columns: ColumnsType<EtlRunSummary> = [
+    { title: 'Mã phiên', dataIndex: 'run_id', render: value => <Text code>{String(value).slice(0, 8)}</Text> },
+    { title: 'Người thực hiện', dataIndex: 'actor_id' },
+    { title: 'Loại', dataIndex: 'run_type' },
+    { title: 'Kỳ', render: (_, row) => `${row.first_month_end} → ${row.last_month_end}` },
+    { title: 'Trạng thái', dataIndex: 'status', render: value => <Tag color={statusColor(String(value))}>{String(value)}</Tag> },
+    { title: 'Chất lượng', dataIndex: 'quality_status', render: value => <Tag color={statusColor(String(value))}>{String(value)}</Tag> },
+    { title: 'Chi tiết', render: (_, row) => <Button size="small" onClick={() => void showDetail(row)}>Xem</Button> },
+  ];
+
+  const runType = Form.useWatch('run_type', form);
+  const canRun = validation?.valid === true;
+
+  return <div className="overview">
+    <div className="page-heading">
+      <div>
+        <Text className="eyebrow">QUẢN TRỊ DỮ LIỆU / ETL</Text>
+        <Title level={2}>Quản lý ETL</Title>
+        <Text type="secondary">Nạp dữ liệu từ OLTP vào Data Mart bằng Stored Procedure.</Text>
+      </div>
+    </div>
+
+    {overview?.missing_conditions.length ? <Alert
+      type="warning"
+      showIcon
+      message="Còn điều kiện chưa sẵn sàng"
+      description={overview.missing_conditions.join(', ')}
+      className="section-gap"
+    /> : null}
+
+    <Row gutter={[16, 16]}>
+      <Col xs={24} sm={12} lg={6}><Card><Statistic title="Bảng OLTP" value={overview?.oltp_table_count ?? 0} loading={loading} /></Card></Col>
+      <Col xs={24} sm={12} lg={6}><Card><Statistic title="Bảng Dimension" value={overview?.dimension_table_count ?? 0} loading={loading} /></Card></Col>
+      <Col xs={24} sm={12} lg={6}><Card><Statistic title="Bảng Fact" value={overview?.fact_table_count ?? 0} loading={loading} /></Card></Col>
+      <Col xs={24} sm={12} lg={6}><Card><Statistic title="Stored Procedure" value={overview?.procedure_count ?? 0} loading={loading} /></Card></Col>
+    </Row>
+
+    <Card title="Tổng quan dữ liệu" bordered={false} className="section-gap">
+      <Descriptions column={{ xs: 1, sm: 2, lg: 3 }} size="small">
+        <Descriptions.Item label="Database">{overview?.database.name ?? '—'}</Descriptions.Item>
+        <Descriptions.Item label="Chế độ ghi">{overview?.database.read_only === false ? 'Đã xác minh' : 'Chưa xác minh'}</Descriptions.Item>
+        <Descriptions.Item label="Phạm vi dữ liệu">{overview?.data_from_month && overview.data_to_month
+          ? `${overview.data_from_month} → ${overview.data_to_month}`
+          : 'Chưa xác định'}</Descriptions.Item>
+        <Descriptions.Item label="Kỳ Data Mart gần nhất">{overview?.latest_period ?? 'Chưa có'}</Descriptions.Item>
+        <Descriptions.Item label="Phiên ETL gần nhất">{overview?.latest_run?.run_id.slice(0, 8) ?? 'Chưa có'}</Descriptions.Item>
+        <Descriptions.Item label="Trạng thái phiên">{overview?.latest_run?.status ?? 'Chưa có'}</Descriptions.Item>
+      </Descriptions>
+    </Card>
+
+    <Card title="Cấu hình thực thi" bordered={false} className="section-gap">
+      <Form<FormValues>
+        form={form}
+        layout="vertical"
+        initialValues={{
+          run_type: 'ALL_DATA',
+          from_month: overview ? dayjs(overview.default_from_month) : undefined,
+          to_month: overview ? dayjs(overview.default_to_month) : undefined,
+        }}
+        onValuesChange={() => setValidation(null)}
+      >
+        <Form.Item name="run_type" label="Loại nạp" required>
+          <Select options={[
+            { value: 'ALL_DATA', label: 'Nạp toàn bộ dữ liệu' },
+            { value: 'MONTH_RANGE', label: 'Nạp theo khoảng tháng' },
+            { value: 'SINGLE_MONTH', label: 'Nạp lại một tháng' },
+          ]} />
+        </Form.Item>
+        {runType === 'MONTH_RANGE' && <Space wrap>
+          <Form.Item name="from_month" label="Từ tháng" rules={[{ required: true }]}>
+            <DatePicker picker="month" format="MM/YYYY" />
+          </Form.Item>
+          <Form.Item name="to_month" label="Đến tháng" rules={[{ required: true }]}>
+            <DatePicker picker="month" format="MM/YYYY" />
+          </Form.Item>
+        </Space>}
+        {runType === 'SINGLE_MONTH' && <Form.Item name="month" label="Tháng nạp lại" rules={[{ required: true }]}>
+          <DatePicker picker="month" format="MM/YYYY" />
+        </Form.Item>}
+        <Space>
+          <Button onClick={() => void handleValidate()} loading={validating}>Kiểm tra điều kiện</Button>
+          <Button type="primary" disabled={!canRun} loading={running} onClick={() => setConfirmOpen(true)}>Chạy ETL</Button>
+        </Space>
+      </Form>
+      {validation && <div className="section-gap">
+        {validation.checks.map(check => <Alert
+          key={check.code}
+          type={check.status === 'PASSED' ? 'success' : 'error'}
+          showIcon
+          message={check.message}
+          description={check.target_object}
+          style={{ marginBottom: 8 }}
+        />)}
+      </div>}
+    </Card>
+
+    <Card title="Lịch sử thực thi" bordered={false} className="section-gap">
+      <Table<EtlRunSummary>
+        columns={columns}
+        dataSource={runs}
+        rowKey="run_id"
+        loading={loading}
+        pagination={{
+          current: page,
+          pageSize: 20,
+          total,
+          onChange: value => void refreshRuns(value),
+        }}
+      />
+    </Card>
+
+    <Modal
+      open={confirmOpen}
+      title="Xác nhận nạp Data Mart"
+      onCancel={() => setConfirmOpen(false)}
+      onOk={() => void handleRun()}
+      confirmLoading={running}
+      okText="Xác nhận"
+      cancelText="Hủy"
+    >
+      <Text>Thao tác sẽ ghi Data Mart theo cấu hình đã kiểm tra. Tiếp tục?</Text>
+    </Modal>
+
+    <Modal
+      open={selectedRun !== null}
+      title="Chi tiết phiên ETL"
+      onCancel={() => setSelectedRun(null)}
+      footer={null}
+      width={760}
+    >
+      {selectedRun && <>
+        <Space wrap>
+          <Tag color={statusColor(selectedRun.status)}>{selectedRun.status}</Tag>
+          <Tag color={statusColor(selectedRun.quality_status)}>{selectedRun.quality_status}</Tag>
+        </Space>
+        <p><Text strong>Người thực hiện:</Text> {selectedRun.actor_id}</p>
+        <p><Text strong>Khoảng kỳ:</Text> {selectedRun.first_month_end} → {selectedRun.last_month_end}</p>
+        <p><Text strong>Thông báo:</Text> {selectedRun.error_message ?? 'Không có lỗi'}</p>
+        {selectedChecks.map(check => <Alert
+          key={`${check.check_code}-${check.target_object}`}
+          type={check.status === 'PASSED' ? 'success' : 'error'}
+          showIcon
+          message={`${check.check_code}: ${check.message ?? ''}`}
+          description={check.target_object}
+          style={{ marginBottom: 8 }}
+        />)}
+      </>}
+    </Modal>
+  </div>;
+}
