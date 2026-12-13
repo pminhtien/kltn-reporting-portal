@@ -5,11 +5,12 @@ from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import text
+from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError, OperationalError
 
 from app.modules.etl.errors import (
     EtlAlreadyRunning,
+    EtlCommitUnknown,
     EtlConnectionError,
     EtlExecutionFailed,
     EtlDatabaseConfigurationError,
@@ -44,6 +45,7 @@ class FakeConnection:
         self.lock_acquired = lock_acquired
         self.calls: list[str] = []
         self.transaction: FakeConnectionTransaction | None = None
+        self.commit_error: OperationalError | None = None
 
     def execute(self, statement: Any, params: dict[str, object] | None = None) -> FakeResult:
         sql = str(statement)
@@ -62,6 +64,7 @@ class FakeConnection:
 
     def begin(self) -> "FakeConnectionTransaction":
         self.transaction = FakeConnectionTransaction()
+        self.transaction.commit_error = self.commit_error
         return self.transaction
 
     def close(self) -> None:
@@ -92,6 +95,7 @@ class FakeConnectionTransaction:
     def __init__(self) -> None:
         self.committed = False
         self.rolled_back = False
+        self.commit_error: OperationalError | None = None
 
     def __enter__(self) -> "FakeConnectionTransaction":
         return self
@@ -104,6 +108,8 @@ class FakeConnectionTransaction:
         return False
 
     def commit(self) -> None:
+        if self.commit_error is not None:
+            raise self.commit_error
         self.committed = True
 
 
@@ -117,6 +123,55 @@ class FakeEngine:
 
     def connect(self) -> FakeConnection:
         return self.connection
+
+
+class RealTransactionAdapter:
+    def __init__(self, connection: Any, events: list[str]) -> None:
+        self._connection = connection
+        self.events = events
+        self.invalidated = False
+
+    def execute(
+        self,
+        statement: Any,
+        params: dict[str, object] | None = None,
+    ) -> FakeResult:
+        sql = str(statement)
+        if "pg_try_advisory_lock" in sql:
+            self.events.append("lock")
+            self._connection.execute(text("SELECT 1"))
+            return FakeResult(True)
+        if "current_database()" in sql:
+            self.events.append("database")
+            self._connection.execute(text("SELECT 'kltn_sim'"))
+            return FakeResult("kltn_sim")
+        if "CALL etl.load_all_months" in sql:
+            self.events.append("call")
+            self._connection.execute(text("SELECT 1"))
+            return FakeResult(None)
+        if "pg_advisory_unlock" in sql:
+            self.events.append("unlock")
+            self._connection.execute(text("SELECT 1"))
+            return FakeResult(True)
+        raise AssertionError("Unexpected SQL")
+
+    def begin(self) -> Any:
+        return self._connection.begin()
+
+    def invalidate(self) -> None:
+        self.invalidated = True
+        self._connection.invalidate()
+
+    def close(self) -> None:
+        self._connection.close()
+
+
+class RealTransactionEngine:
+    def __init__(self, connection: Any, events: list[str]) -> None:
+        self.adapter = RealTransactionAdapter(connection, events)
+
+    def connect(self) -> RealTransactionAdapter:
+        return self.adapter
 
 
 def test_normalize_request_month_range_and_all() -> None:
@@ -157,6 +212,9 @@ def test_normalize_request_rejects_invalid_range() -> None:
 def test_wrong_database_is_rejected() -> None:
     engine = FakeEngine(FakeConnection(database="postgres"))
     repository = MagicMock()
+    repository.release_advisory_lock.side_effect = (
+        EtlRunRepository(MagicMock()).release_advisory_lock
+    )
     service = EtlPreconditionService(engine, repository)
     with pytest.raises(EtlWrongDatabase):
         service.check_database()
@@ -188,10 +246,35 @@ def test_repository_write_checks_database_before_dml() -> None:
     assert "current_database()" in str(connection.execute.call_args_list[0].args[0])
 
 
+def test_release_advisory_lock_false_invalidates_connection() -> None:
+    connection = MagicMock()
+    unlocked = MagicMock()
+    unlocked.scalar_one.return_value = False
+    connection.execute.return_value = unlocked
+    repository = EtlRunRepository(MagicMock())
+
+    assert repository.release_advisory_lock(connection) is False
+    connection.invalidate.assert_called_once()
+
+
+def test_release_advisory_lock_error_invalidates_connection() -> None:
+    connection = MagicMock()
+    connection.execute.side_effect = OperationalError(
+        "secret DSN",
+        {},
+        Exception("secret"),
+    )
+    repository = EtlRunRepository(MagicMock())
+
+    assert repository.release_advisory_lock(connection) is False
+    connection.invalidate.assert_called_once()
+
+
 def test_reconcile_does_not_mark_failed_when_lock_held() -> None:
     engine = MagicMock()
     connection = MagicMock()
-    engine.begin.return_value.__enter__.return_value = connection
+    engine.connect.return_value = connection
+    connection.begin.return_value.__enter__.return_value = connection
     current_db = MagicMock()
     current_db.scalar_one.return_value = "kltn_sim"
     lock = MagicMock()
@@ -206,18 +289,29 @@ def test_reconcile_does_not_mark_failed_when_lock_held() -> None:
 def test_reconcile_marks_stale_run_only_after_lock_acquired() -> None:
     engine = MagicMock()
     connection = MagicMock()
-    engine.begin.return_value.__enter__.return_value = connection
+    engine.connect.return_value = connection
+    connection.begin.return_value.__enter__.return_value = connection
     current_db = MagicMock()
     current_db.scalar_one.return_value = "kltn_sim"
     lock = MagicMock()
     lock.scalar_one.return_value = True
     update = MagicMock()
     update.fetchall.return_value = [("run-id",)]
-    connection.execute.side_effect = [current_db, lock, MagicMock(), update]
+    unlock = MagicMock()
+    unlock.scalar_one.return_value = True
+    connection.execute.side_effect = [
+        current_db,
+        lock,
+        update,
+        unlock,
+    ]
     repository = EtlRunRepository(engine)
 
     assert repository.reconcile_interrupted(120) == 1
-    assert "UPDATE etl.etl_run" in str(connection.execute.call_args_list[-1].args[0])
+    assert "UPDATE etl.etl_run" in str(connection.execute.call_args_list[2].args[0])
+    assert "status IN ('PENDING', 'RUNNING')" in str(
+        connection.execute.call_args_list[2].args[0]
+    )
 
 
 def test_etl_demo_route_does_not_require_auth() -> None:
@@ -359,6 +453,20 @@ def test_etl_dependency_maps_missing_configuration(
         get_etl_service()
 
 
+def test_dependency_etl_error_maps_to_http_response() -> None:
+    def missing_config() -> Any:
+        raise EtlDatabaseConfigurationError()
+
+    app.dependency_overrides[get_etl_service] = missing_config
+    client = TestClient(app)
+    try:
+        response = client.get("/api/v1/etl/overview")
+        assert response.status_code == 503
+        assert response.json()["detail"]["code"] == "ETL_DB_CONFIGURATION_INVALID"
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_execution_commits_and_records_success() -> None:
     connection = FakeConnection()
     engine = FakeEngine(connection)
@@ -385,6 +493,61 @@ def test_execution_commits_and_records_success() -> None:
     assert not connection.transaction.rolled_back
     repository.mark_success_on_connection.assert_called_once()
     quality.run.assert_called_once()
+
+
+def test_real_sqlalchemy_autobegin_does_not_break_lifecycle() -> None:
+    sqlalchemy_engine = create_engine("sqlite://")
+    actual_connection = sqlalchemy_engine.connect()
+    events: list[str] = []
+    engine = RealTransactionEngine(actual_connection, events)
+    repository = MagicMock()
+    repository.release_advisory_lock.side_effect = (
+        EtlRunRepository(MagicMock()).release_advisory_lock
+    )
+    quality = MagicMock()
+    service = EtlExecutionService(engine, repository, quality)
+
+    run_id = service.execute(
+        "USER_4",
+        EtlRunRequest(run_type="SINGLE_MONTH", month=date(2025, 1, 1)),
+        date(2025, 1, 31),
+        date(2025, 1, 31),
+    )
+
+    assert isinstance(run_id, UUID)
+    assert events == ["lock", "database", "call", "unlock"]
+    repository.create_run.assert_called_once()
+    repository.mark_running.assert_called_once()
+    repository.mark_success_on_connection.assert_called_once()
+    quality.run.assert_called_once()
+
+
+def test_lock_is_acquired_before_run_creation() -> None:
+    connection = FakeConnection()
+    engine = FakeEngine(connection)
+    events: list[str] = []
+    repository = MagicMock()
+    repository.create_run.side_effect = lambda *args, **kwargs: events.append("create")
+    repository.mark_running.side_effect = lambda *args, **kwargs: events.append("running")
+    quality = MagicMock()
+    service = EtlExecutionService(engine, repository, quality)
+
+    original_execute = connection.execute
+
+    def record_execute(statement: Any, params: dict[str, object] | None = None) -> FakeResult:
+        if "pg_try_advisory_lock" in str(statement):
+            events.append("lock")
+        return original_execute(statement, params)
+
+    connection.execute = record_execute
+    service.execute(
+        "USER_4",
+        EtlRunRequest(run_type="SINGLE_MONTH", month=date(2025, 1, 1)),
+        date(2025, 1, 31),
+        date(2025, 1, 31),
+    )
+
+    assert events[:3] == ["lock", "create", "running"]
 
 
 def test_execution_rolls_back_and_records_failure() -> None:
@@ -416,6 +579,31 @@ def test_execution_rolls_back_and_records_failure() -> None:
     assert connection.transaction is not None
     assert connection.transaction.rolled_back
     repository.mark_failed.assert_called_once()
+    quality.run.assert_not_called()
+
+
+def test_commit_uncertain_does_not_mark_failed() -> None:
+    connection = FakeConnection()
+    engine = FakeEngine(connection)
+    repository = MagicMock()
+    repository.mark_running.return_value = datetime.now(timezone.utc)
+    quality = MagicMock()
+    service = EtlExecutionService(engine, repository, quality)
+    connection.commit_error = OperationalError(
+        "secret DSN",
+        {},
+        Exception("secret"),
+    )
+
+    with pytest.raises(EtlCommitUnknown):
+        service.execute(
+            "USER_4",
+            EtlRunRequest(run_type="SINGLE_MONTH", month=date(2025, 1, 1)),
+            date(2025, 1, 31),
+            date(2025, 1, 31),
+        )
+
+    repository.mark_failed.assert_not_called()
     quality.run.assert_not_called()
 
 

@@ -9,7 +9,9 @@ from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from app.modules.etl.errors import (
     EtlAlreadyRunning,
+    EtlCommitUnknown,
     EtlConnectionError,
+    EtlError,
     EtlExecutionFailed,
 )
 from app.modules.etl.quality import EtlQualityService
@@ -38,25 +40,26 @@ class EtlExecutionService:
         last_month_end: date,
     ) -> UUID:
         run_id = uuid4()
-        self._repository.create_run(
-            run_id=run_id,
-            actor_id=actor_id,
-            run_type=request.run_type,
-            first_month_end=first_month_end,
-            last_month_end=last_month_end,
-        )
-        self._repository.mark_running(run_id)
         started_monotonic = monotonic()
         connection = None
         acquired = False
         try:
             connection = self._engine.connect()
-            acquired = connection.execute(
-                text("SELECT pg_try_advisory_lock(:lock_key)"),
-                {"lock_key": 726_001},
-            ).scalar_one()
+            with connection.begin():
+                acquired = connection.execute(
+                    text("SELECT pg_try_advisory_lock(:lock_key)"),
+                    {"lock_key": 726_001},
+                ).scalar_one()
             if not acquired:
                 raise EtlAlreadyRunning()
+            self._repository.create_run(
+                run_id=run_id,
+                actor_id=actor_id,
+                run_type=request.run_type,
+                first_month_end=first_month_end,
+                last_month_end=last_month_end,
+            )
+            self._repository.mark_running(run_id)
             try:
                 with connection.begin() as transaction:
                     database_name = connection.execute(
@@ -85,13 +88,18 @@ class EtlExecutionService:
                         run_id,
                         duration_ms,
                     )
-                    transaction.commit()
+                    try:
+                        transaction.commit()
+                    except SQLAlchemyError as exc:
+                        raise EtlCommitUnknown() from exc
+            except EtlCommitUnknown:
+                raise
             except EtlExecutionFailed:
                 duration_ms = max(
                     0,
                     int((monotonic() - started_monotonic) * 1000),
                 )
-                self._repository.mark_failed(
+                self._mark_failed_safely(
                     run_id,
                     "ETL_EXECUTION_FAILED",
                     "ETL thất bại; dữ liệu đã được rollback.",
@@ -103,7 +111,7 @@ class EtlExecutionService:
                     0,
                     int((monotonic() - started_monotonic) * 1000),
                 )
-                self._repository.mark_failed(
+                self._mark_failed_safely(
                     run_id,
                     "ETL_CONNECTION_ERROR",
                     "Không thể kết nối tới cơ sở dữ liệu ETL.",
@@ -115,7 +123,7 @@ class EtlExecutionService:
                     0,
                     int((monotonic() - started_monotonic) * 1000),
                 )
-                self._repository.mark_failed(
+                self._mark_failed_safely(
                     run_id,
                     "ETL_EXECUTION_FAILED",
                     "ETL thất bại; dữ liệu đã được rollback.",
@@ -133,7 +141,7 @@ class EtlExecutionService:
             return run_id
         except EtlAlreadyRunning:
             duration_ms = max(0, int((monotonic() - started_monotonic) * 1000))
-            self._repository.mark_failed(
+            self._mark_failed_safely(
                 run_id,
                 "ETL_ALREADY_RUNNING",
                 "Đang có phiên ETL khác chạy.",
@@ -142,7 +150,7 @@ class EtlExecutionService:
             raise
         except OperationalError:
             duration_ms = max(0, int((monotonic() - started_monotonic) * 1000))
-            self._repository.mark_failed(
+            self._mark_failed_safely(
                 run_id,
                 "ETL_CONNECTION_ERROR",
                 "Không thể kết nối tới cơ sở dữ liệu ETL.",
@@ -153,11 +161,23 @@ class EtlExecutionService:
             if connection is not None:
                 try:
                     if acquired:
-                        connection.execute(
-                            text("SELECT pg_advisory_unlock(:lock_key)"),
-                            {"lock_key": 726_001},
-                        )
-                except SQLAlchemyError:
-                    logger.warning("etl_advisory_unlock_failed")
+                        self._repository.release_advisory_lock(connection)
                 finally:
                     connection.close()
+
+    def _mark_failed_safely(
+        self,
+        run_id: UUID,
+        error_code: str,
+        error_message: str,
+        duration_ms: int,
+    ) -> None:
+        try:
+            self._repository.mark_failed(
+                run_id,
+                error_code,
+                error_message,
+                duration_ms,
+            )
+        except (SQLAlchemyError, EtlError):
+            logger.warning("etl_failure_status_write_failed")

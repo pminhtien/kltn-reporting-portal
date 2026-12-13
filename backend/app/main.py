@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from collections.abc import AsyncIterator
 
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import get_settings
@@ -15,6 +16,20 @@ from app.modules.source_data.errors import register_source_data_exception_handle
 from app.modules.source_data.router import router as source_data_router
 
 logger = logging.getLogger(__name__)
+
+
+def register_etl_exception_handlers(app: FastAPI) -> None:
+    @app.exception_handler(EtlError)
+    async def handle_etl_error(_: object, exc: EtlError) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.http_status,
+            content={
+                "detail": {
+                    "code": exc.code,
+                    "message": exc.message,
+                }
+            },
+        )
 
 
 @asynccontextmanager
@@ -45,6 +60,7 @@ def create_app() -> FastAPI:
     app.include_router(reporting_router)
     app.include_router(source_data_router)
     register_source_data_exception_handlers(app)
+    register_etl_exception_handlers(app)
 
     return app
 

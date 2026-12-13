@@ -81,6 +81,14 @@ class EtlExecutionFailed(EtlError):
         )
 
 
+class EtlCommitUnknown(EtlError):
+    def __init__(self) -> None:
+        super().__init__(
+            "ETL_COMMIT_UNCERTAIN",
+            "Không xác định kết quả commit; phiên ETL cần reconciliation.",
+        )
+
+
 class EtlRunNotFound(EtlError):
     def __init__(self) -> None:
         super().__init__(

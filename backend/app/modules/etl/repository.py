@@ -4,6 +4,7 @@ from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.modules.etl.errors import EtlWrongDatabase
 
@@ -31,6 +32,24 @@ class EtlRunRepository:
         with self._engine.begin() as connection:
             self._check_database(connection)
             connection.execute(statement, params)
+
+    def release_advisory_lock(
+        self,
+        connection: Connection,
+        lock_key: int = 726_001,
+    ) -> bool:
+        try:
+            unlocked = connection.execute(
+                text("SELECT pg_advisory_unlock(:lock_key)"),
+                {"lock_key": lock_key},
+            ).scalar_one()
+        except SQLAlchemyError:
+            connection.invalidate()
+            return False
+        if unlocked is not True:
+            connection.invalidate()
+            return False
+        return True
 
     def history_tables_exist(self) -> bool:
         with self._engine.begin() as connection:
@@ -201,35 +220,39 @@ class EtlRunRepository:
         )
 
     def reconcile_interrupted(self, timeout_minutes: int) -> int:
-        with self._engine.begin() as connection:
-            self._check_database(connection)
-            lock_acquired = connection.execute(
-                text("SELECT pg_try_advisory_lock(:lock_key)"),
-                {"lock_key": 726_001},
-            ).scalar_one()
-            if not lock_acquired:
-                return 0
-            connection.execute(
-                text("SELECT pg_advisory_unlock(:lock_key)"),
-                {"lock_key": 726_001},
-            )
-            result = connection.execute(
-                text("""
-                    UPDATE etl.etl_run
-                    SET status='FAILED',
-                        error_code='BACKEND_INTERRUPTED',
-                        error_message='Phiên ETL bị gián đoạn.',
-                        finished_at=CURRENT_TIMESTAMP,
-                        current_step=NULL,
-                        updated_at=CURRENT_TIMESTAMP
-                    WHERE status='RUNNING'
-                      AND updated_at < CURRENT_TIMESTAMP
-                          - (:timeout_minutes * INTERVAL '1 minute')
-                    RETURNING run_id
-                """),
-                {"timeout_minutes": timeout_minutes},
-            )
-            return len(result.fetchall())
+        connection = self._engine.connect()
+        acquired = False
+        try:
+            with connection.begin():
+                self._check_database(connection)
+                acquired = connection.execute(
+                    text("SELECT pg_try_advisory_lock(:lock_key)"),
+                    {"lock_key": 726_001},
+                ).scalar_one()
+                if not acquired:
+                    return 0
+                result = connection.execute(
+                    text("""
+                        UPDATE etl.etl_run
+                        SET status='FAILED',
+                            error_code='BACKEND_INTERRUPTED',
+                            error_message='Phiên ETL bị gián đoạn.',
+                            finished_at=CURRENT_TIMESTAMP,
+                            current_step=NULL,
+                            updated_at=CURRENT_TIMESTAMP
+                        WHERE status IN ('PENDING', 'RUNNING')
+                          AND updated_at < CURRENT_TIMESTAMP
+                              - (:timeout_minutes * INTERVAL '1 minute')
+                        RETURNING run_id
+                    """),
+                    {"timeout_minutes": timeout_minutes},
+                )
+                updated = len(result.fetchall())
+            return updated
+        finally:
+            if acquired:
+                self.release_advisory_lock(connection)
+            connection.close()
 
     def get_run(self, run_id: UUID) -> dict[str, Any] | None:
         with self._engine.begin() as connection:
