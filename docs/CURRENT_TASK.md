@@ -1,0 +1,17 @@
+# Nhiệm vụ hiện hành: DEV-002-FIX-001 / FIX-02
+Ngày bàn giao 13/12/2026. FIX-01: get_db() đã có trên main; người dùng xác nhận 20 pytest passed cục bộ. Chưa xác nhận Pylance và DB thật. FIX-02 chưa được duyệt hoặc xác nhận đã áp dụng. Không sử dụng nguyên văn bản Gemini cũ; có lỗi DDL, type và dependency. Đọc workspace trước.
+
+## Mục tiêu và phạm vi
+Tạo contract source_data cho 8 nhóm (customers, contracts, disbursements, repayment-schedules, transactions, collaterals, post-disbursement-monitoring, qtdnd-operations): mỗi nhóm list/detail, thêm filter-options = 17 GET endpoints. Chỉ schemas, router, error handling, TS types và mock tests. Không viết SQL nghiệp vụ ở FIX-02. Nếu service chưa tồn tại, dùng Protocol và dependency trả HTTPException 501 đã làm sạch; không trả dữ liệu giả. Giữ nguyên FIX-01 và health.
+File dự kiến: backend/app/modules/source_data/{__init__,errors,schemas,router}.py; backend/app/main.py (chỉ tích hợp); frontend/src/types/sourceData.ts; backend/tests/test_source_data_contract.py. Điều chỉnh nếu cấu trúc workspace khác, báo lý do.
+
+## Tiêu chí chấp nhận
+1. Router prefix /api/v1/source-data; main include_router không dùng settings.api_v1_prefix. 501 mặc định được xử lý trước endpoint; 503 từ get_db không bị ghi đè. Health API giữ contract. Validation 422 riêng source-data; lỗi JSON envelope {"detail":{"code":"...","message":"..."}} và errors tùy chọn; OpenAPI khớp. Không đưa input thô/SQL/DSN/secret vào response/log.
+2. Phân trang items,total,page,page_size,total_pages; page>=1, size 1..100 default 20; kiểm tra trước phép chia, total>=0, total=0 -> 0 trang; tính bằng số nguyên. ID dương, date_from<=date_to, enum thật theo reference. Bộ lọc branches/loan_products value string ID và label, trạng thái string[] hoặc literal[] theo DDL, đồng bộ query params, không tạo danh mục không dùng.
+3. Pydantic/TS cùng tên, kiểu, nullable; Decimal JSON string, date ISO string, số ID number; không có TS int hoặc placeholder. DDL reference là căn cứ; chỉ dùng Literal cho CHECK enum. Không tự bỏ total_approved_amount, coopbank_outstanding_principal của khách hàng; khai báo mốc as_of_date của số liệu dẫn xuất, chưa viết SQL. Tách gốc/lãi trong hạn/lãi quá hạn/phí, lãi suất NORMAL/OVERDUE, dư nợ QTDND tự cho vay và vay Co-opBank. Bảo toàn NULL.
+4. Lỗi query sau yield: 404 not found, 500 query error, 504 timeout, phân biệt cancellation và mất kết nối 503 bằng SQLSTATE (57014 không đồng nghĩa timeout; 55P03 không luôn là timeout; 08xxx hoặc connection_invalidated). Không để exception thô rò rỉ. Kiểu Callable/ParamSpec/TypeVar nếu cần. Không bắt rồi biến lỗi 503 dependency thành 500.
+5. Tests thật bằng mock: import create_app, 17 routes, default 501, preserve 503, pagination success/invalid, ID/date/enum invalid, 422 envelope, Health unchanged, 404, query error 500, timeout/cancellation/connection lost, DDL enum hợp lệ và NULL, Decimal serialization. Không dựa hoàn toàn mock tự khớp schema sai. Type check Pylance nếu khả thi; npm run build (hoặc tsc theo package scripts). Chạy toàn bộ backend pytest, giữ 20 test baseline. Báo số test thực chạy, không giả PASS.
+6. Review git diff, báo file thay đổi, command/test output, blocker. Dừng và chờ chủ dự án/ChatGPT review; không tự commit/push/merge.
+
+## Sau FIX-02 (chưa được phép triển khai)
+FIX-03 lãi/lãi suất, FIX-04 dư nợ/QTDND và các truy vấn nguồn còn lại, FIX-05 UI /source, FIX-06 tích hợp và rà soát dependency (cảnh báo httpx/Starlette). Chỉ mở bước sau khi chủ dự án duyệt.
